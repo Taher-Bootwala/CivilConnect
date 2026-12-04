@@ -1,7 +1,7 @@
 // CivilHand Core App Constants
 
 class AppConstants {
-  static const String appName = 'CivilHand';
+  static const String appName = 'CivilConnect';
   static const String appTagline = 'Verified Home Services on Demand';
 
   // Config defaults (in paise)
@@ -27,5 +27,19 @@ class AppConstants {
   static const String cloudinaryUploadPreset = String.fromEnvironment(
     'CLOUDINARY_UPLOAD_PRESET',
     defaultValue: 't4b7frhl',
+  );
+
+  // MSG91 WhatsApp & SMS OTP Config
+  static const String msg91AuthKey = String.fromEnvironment(
+    'MSG91_AUTH_KEY',
+    defaultValue: '583142A6EUlNZJE6ad73007P1',
+  );
+  static const String msg91OtpTemplateId = String.fromEnvironment(
+    'MSG91_OTP_TEMPLATE_ID',
+    defaultValue: '6ad731a575fc044e630a39e2',
+  );
+  static const String msg91WidgetId = String.fromEnvironment(
+    'MSG91_WIDGET_ID',
+    defaultValue: '',
   );
 }

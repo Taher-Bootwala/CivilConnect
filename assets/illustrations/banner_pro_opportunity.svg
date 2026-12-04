@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220" fill="none">
+  <!-- Growth Backdrop Card -->
+  <rect x="150" y="34" width="132" height="148" rx="22" fill="#FFFFFF" stroke="#141414" stroke-width="3.2"/>
+  <!-- Job Request Header inside card -->
+  <rect x="168" y="50" width="96" height="36" rx="10" fill="#FFD426" stroke="#141414" stroke-width="2.6"/>
+  <line x1="180" y1="63" x2="228" y2="63" stroke="#141414" stroke-width="3" stroke-linecap="round"/>
+  <line x1="180" y1="74" x2="212" y2="74" stroke="#141414" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="246" cy="68" r="8" fill="#FFFFFF" stroke="#141414" stroke-width="2.2"/>
+
+  <!-- Activity Growth Bars (no guaranteed earnings claims) -->
+  <rect x="172" y="136" width="18" height="30" rx="5" fill="#E2D8FF" stroke="#141414" stroke-width="2.4"/>
+  <rect x="198" y="120" width="18" height="46" rx="5" fill="#D9EDB9" stroke="#141414" stroke-width="2.4"/>
+  <rect x="224" y="102" width="18" height="64" rx="5" fill="#FFD426" stroke="#141414" stroke-width="2.4"/>
+  <path d="M174 114L206 98L238 88" stroke="#141414" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="238" cy="88" r="4" fill="#141414"/>
+
+  <!-- Simplified Editorial Technician Figure -->
+  <!-- Torso -->
+  <path d="M52 184C52 150 72 132 96 132C120 132 140 150 140 184H52Z" fill="#FFD426" stroke="#141414" stroke-width="3.2" stroke-linejoin="round"/>
+  <!-- Overall straps -->
+  <rect x="74" y="142" width="44" height="42" rx="8" fill="#141414"/>
+  <rect x="86" y="154" width="20" height="10" rx="4" fill="#FFD426"/>
+
+  <!-- Head -->
+  <circle cx="96" cy="96" r="24" fill="#FFFFFF" stroke="#141414" stroke-width="3.2"/>
+  <!-- Safety Cap -->
+  <path d="M70 92C70 76 81.5 64 96 64C110.5 64 122 76 122 92H70Z" fill="#FFD426" stroke="#141414" stroke-width="3.2" stroke-linejoin="round"/>
+  <path d="M66 92H130" stroke="#141414" stroke-width="3.5" stroke-linecap="round"/>
+  <!-- Friendly eyes & smile -->
+  <circle cx="88" cy="100" r="2.6" fill="#141414"/>
+  <circle cx="104" cy="100" r="2.6" fill="#141414"/>
+  <path d="M90 109C92 112 100 112 102 109" stroke="#141414" stroke-width="2.4" stroke-linecap="round"/>
+
+  <!-- Tool Bag / Wrench Badge -->
+  <rect x="36" y="148" width="44" height="36" rx="10" fill="#FF8159" stroke="#141414" stroke-width="3"/>
+  <path d="M48 148V142C48 139.8 49.8 138 52 138H64C66.2 138 68 139.8 68 142V148" stroke="#141414" stroke-width="2.8"/>
+  <line x1="36" y1="162" x2="80" y2="162" stroke="#141414" stroke-width="2.6"/>
+
+  <!-- Floating star accent -->
+  <path d="M46 52L49 60L57 63L49 66L46 74L43 66L35 63L43 60L46 52Z" fill="#FFFFFF" stroke="#141414" stroke-width="2.4" stroke-linejoin="round"/>
+</svg>

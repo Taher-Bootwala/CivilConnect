@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220" fill="none">
+  <!-- Subtle offset backdrop -->
+  <rect x="44" y="28" width="232" height="164" rx="24" fill="#FFFFFF" stroke="#141414" stroke-width="3.2"/>
+
+  <!-- Tile 1: Plumbing (Wrench + Droplet) -->
+  <rect x="58" y="42" width="62" height="62" rx="16" fill="#FFD426" stroke="#141414" stroke-width="2.8"/>
+  <path d="M89 56C89 56 77 69 77 77C77 83.6 82.4 89 89 89C95.6 89 101 83.6 101 77C101 69 89 56 89 56Z" fill="#FFFFFF" stroke="#141414" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M85 78C85 80.5 87 82.5 89.5 82.5" stroke="#141414" stroke-width="2.4" stroke-linecap="round"/>
+
+  <!-- Tile 2: Electrical (Lightning Bolt) -->
+  <rect x="130" y="42" width="62" height="62" rx="16" fill="#F5F4EF" stroke="#141414" stroke-width="2.8"/>
+  <path d="M164 52L149 74H161L157 94L174 70H162L164 52Z" fill="#FFD426" stroke="#141414" stroke-width="2.6" stroke-linejoin="round"/>
+
+  <!-- Tile 3: Carpentry (Hammer) -->
+  <rect x="202" y="42" width="62" height="62" rx="16" fill="#FFD9C9" stroke="#141414" stroke-width="2.8"/>
+  <rect x="218" y="57" width="26" height="12" rx="4" fill="#FFFFFF" stroke="#141414" stroke-width="2.5"/>
+  <rect x="228" y="69" width="7" height="24" rx="3" fill="#141414"/>
+
+  <!-- Tile 4: AC Repair (Cooling Unit & Waves) -->
+  <rect x="58" y="114" width="62" height="62" rx="16" fill="#D9E8FC" stroke="#141414" stroke-width="2.8"/>
+  <rect x="70" y="128" width="38" height="18" rx="5" fill="#FFFFFF" stroke="#141414" stroke-width="2.5"/>
+  <line x1="76" y1="140" x2="102" y2="140" stroke="#141414" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M77 154C79 151 82 151 84 154C86 157 89 157 91 154C93 151 96 151 98 154" stroke="#141414" stroke-width="2.4" stroke-linecap="round"/>
+
+  <!-- Tile 5: Cleaning (Sparkle Brush) -->
+  <rect x="130" y="114" width="62" height="62" rx="16" fill="#D9EDB9" stroke="#141414" stroke-width="2.8"/>
+  <path d="M161 126L164.5 135.5L174 139L164.5 142.5L161 152L157.5 142.5L148 139L157.5 135.5L161 126Z" fill="#FFFFFF" stroke="#141414" stroke-width="2.4" stroke-linejoin="round"/>
+  <circle cx="174" cy="156" r="4" fill="#FFD426" stroke="#141414" stroke-width="2"/>
+
+  <!-- Tile 6: Painting (Paint Roller) -->
+  <rect x="202" y="114" width="62" height="62" rx="16" fill="#E2D8FF" stroke="#141414" stroke-width="2.8"/>
+  <rect x="216" y="127" width="30" height="13" rx="4" fill="#FFD426" stroke="#141414" stroke-width="2.5"/>
+  <path d="M246 133.5H251V146H232V162" stroke="#141414" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Floating editorial arrow & dot -->
+  <circle cx="30" cy="52" r="7" fill="#FFD426" stroke="#141414" stroke-width="2.5"/>
+  <path d="M286 164L296 154M296 154H286M296 154V164" stroke="#141414" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

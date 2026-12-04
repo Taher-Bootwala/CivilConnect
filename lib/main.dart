@@ -9,10 +9,8 @@ import 'core/constants.dart';
 import 'core/theme.dart';
 import 'screens/customer/home_screen.dart';
 import 'screens/professional/worker_dashboard.dart';
-import 'screens/auth/phone_auth_screen.dart';
-import 'screens/professional/kyc_submission_screen.dart';
-import 'screens/chat/chat_screen.dart';
-import 'screens/customer/rating_review_screen.dart';
+import 'screens/auth/welcome_screen.dart';
+import 'widgets/location_guard_wrapper.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -105,23 +103,25 @@ class _CivilHandAppState extends State<CivilHandApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'CivilHand',
+      title: 'CivilConnect',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
-      home: _isLoading
-          ? const Scaffold(
-              backgroundColor: Colors.white,
-              body: Center(
-                child: CircularProgressIndicator(color: AppTheme.primaryIndigo),
-              ),
-            )
-          : (!_isAuthenticated
-              ? PhoneAuthScreen(onAuthenticated: _handleAuthenticated)
-              : MainRoleShell(
-                  userRole: _userRole,
-                  userName: _userName,
-                  onSignOut: _handleSignOut,
-                )),
+      home: LocationGuardWrapper(
+        child: _isLoading
+            ? const Scaffold(
+                backgroundColor: CivilConnectColors.pureWhite,
+                body: Center(
+                  child: CircularProgressIndicator(color: CivilConnectColors.carbonBlack),
+                ),
+              )
+            : (!_isAuthenticated
+                ? WelcomeScreen(onAuthenticated: _handleAuthenticated)
+                : MainRoleShell(
+                    userRole: _userRole,
+                    userName: _userName,
+                    onSignOut: _handleSignOut,
+                  )),
+      ),
     );
   }
 }

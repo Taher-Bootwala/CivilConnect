@@ -25,8 +25,78 @@ class SupabaseService {
     );
   }
 
+  // MSG91 WhatsApp OTP Integration
+  Future<Map<String, dynamic>> sendMsg91WhatsAppOtp({required String phone}) async {
+    final res = await client.functions.invoke('msg91-otp', body: {
+      'action': 'send_otp',
+      'phone': phone,
+    });
+    return (res.data as Map<String, dynamic>?) ?? {};
+  }
+
+  Future<Map<String, dynamic>> verifyMsg91WhatsAppOtp({
+    required String phone,
+    required String otp,
+    String? fullName,
+    String role = 'customer',
+  }) async {
+    final res = await client.functions.invoke('msg91-otp', body: {
+      'action': 'verify_otp',
+      'phone': phone,
+      'otp': otp,
+      'full_name': fullName,
+      'role': role,
+    });
+    return (res.data as Map<String, dynamic>?) ?? {};
+  }
+
   Future<void> signOut() async {
     await client.auth.signOut();
+  }
+
+  // Google OAuth Sign-In & Account Linking
+  Future<bool> signInWithGoogle({String? redirectTo}) async {
+    return await client.auth.signInWithOAuth(
+      OAuthProvider.google,
+      redirectTo: redirectTo ?? 'io.supabase.civilhand://login-callback',
+    );
+  }
+
+  // Update Auth Password (for users signing up via Google but setting an app password)
+  Future<UserResponse> updatePassword(String newPassword) async {
+    return await client.auth.updateUser(
+      UserAttributes(password: newPassword),
+    );
+  }
+
+  // Upsert Complete User Profile with First/Last Name, DOB, Age, Gender, Mobile
+  Future<void> saveCompleteProfile({
+    required String userId,
+    required String role,
+    required String fullName,
+    String? firstName,
+    String? lastName,
+    required String phone,
+    String? email,
+    String? gender,
+    String? dob,
+    int? age,
+    String? avatarUrl,
+  }) async {
+    await client.from('profiles').upsert({
+      'id': userId,
+      'role': role,
+      'full_name': fullName,
+      'first_name': firstName ?? (fullName.split(' ').isNotEmpty ? fullName.split(' ').first : ''),
+      'last_name': lastName ?? (fullName.split(' ').length > 1 ? fullName.split(' ').sublist(1).join(' ') : ''),
+      'phone': phone,
+      'email': email,
+      'gender': gender,
+      'dob': dob,
+      'age': age,
+      'avatar_url': avatarUrl,
+      'updated_at': DateTime.now().toIso8601String(),
+    });
   }
 
   // 2. Services & Categories

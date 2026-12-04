@@ -18,7 +18,7 @@ class CloudinaryService {
     final cloudName = AppConstants.cloudinaryCloudName;
     final uploadPreset = AppConstants.cloudinaryUploadPreset;
 
-    if (cloudName == 'your_cloud_name') {
+    if (cloudName == 't4b7frhl') {
       // Mock fallback for offline/development testing
       return 'https://res.cloudinary.com/demo/image/upload/sample.jpg';
     }

@@ -8,9 +8,7 @@ import '../../providers/app_providers.dart';
 import '../../models/service_model.dart';
 import '../../models/quote_model.dart';
 import 'quote_approval_sheet.dart';
-import 'rating_review_screen.dart';
 import '../chat/chat_screen.dart';
-import '../auth/phone_auth_screen.dart';
 
 class CustomerHomeScreen extends ConsumerStatefulWidget {
   final VoidCallback? onSignOut;
