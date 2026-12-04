@@ -1,9 +1,18 @@
-// CivilHand Google Authentication & Account Integration Service
-// Handles Google OAuth sign-in, account picker, metadata extraction, and DOB/Age calculation
+// CivilConnect Google Authentication & Account Integration Service
+// Uses device-logged Google accounts (Android AccountManager) & live Supabase OAuth when enabled.
 
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../core/constants.dart';
 import '../core/theme.dart';
+import '../widgets/civilconnect/civilconnect_buttons.dart';
+import '../widgets/civilconnect/civilconnect_text_field.dart';
 
 class GoogleUserData {
   final String email;
@@ -23,7 +32,27 @@ class GoogleUserData {
   });
 }
 
+class LinkedGoogleAccount {
+  final String email;
+  final String role;
+  final String name;
+  final String phone;
+
+  const LinkedGoogleAccount({
+    required this.email,
+    required this.role,
+    required this.name,
+    required this.phone,
+  });
+}
+
 class GoogleAuthService {
+  static const MethodChannel _channel =
+      MethodChannel('com.civilconnect/google_accounts');
+  static const String _localRegistryKey = 'registered_accounts_by_email';
+
+  static bool? _supabaseGoogleEnabledCache;
+
   /// Calculates exact age in years given a date of birth
   static int calculateAge(DateTime dob) {
     final today = DateTime.now();
@@ -50,14 +79,99 @@ class GoogleAuthService {
     };
   }
 
-  /// Triggers Google Account selection & OAuth
-  /// Supports live Supabase OAuth with a seamless fallback account selector for instant testing
+  /// Derives a readable name from a Google email address when display name isn't provided by OS picker
+  static GoogleUserData _buildUserDataFromEmail(String email, {String? name}) {
+    final cleanEmail = email.trim();
+    String resolvedName = (name ?? '').trim();
+    if (resolvedName.isEmpty) {
+      final localPart = cleanEmail.split('@').first;
+      final tokens = localPart
+          .split(RegExp(r'[._-]+'))
+          .where((t) => t.isNotEmpty && !RegExp(r'^\d+$').hasMatch(t))
+          .map((t) => '${t[0].toUpperCase()}${t.substring(1)}')
+          .toList();
+      resolvedName = tokens.join(' ');
+    }
+    final split = splitFullName(resolvedName);
+    return GoogleUserData(
+      email: cleanEmail,
+      fullName: resolvedName,
+      firstName: split['firstName'] ?? '',
+      lastName: split['lastName'] ?? '',
+    );
+  }
+
+  /// Checks whether Google OAuth is enabled in Supabase project settings before opening browser
+  static Future<bool> _isSupabaseGoogleOAuthEnabled() async {
+    if (_supabaseGoogleEnabledCache != null) {
+      return _supabaseGoogleEnabledCache!;
+    }
+    try {
+      final uri = Uri.parse('${AppConstants.supabaseUrl}/auth/v1/settings');
+      final response = await http
+          .get(
+            uri,
+            headers: {'apikey': AppConstants.supabaseAnonKey},
+          )
+          .timeout(const Duration(seconds: 2));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final external = data['external'] as Map<String, dynamic>?;
+        final enabled = external?['google'] == true;
+        _supabaseGoogleEnabledCache = enabled;
+        return enabled;
+      }
+    } catch (_) {
+      // Offline or unreachable; fall back cleanly to device Google account picker
+    }
+    return false;
+  }
+
+  /// Fetches Google accounts currently logged into the Android device (never returns fake accounts)
+  static Future<List<String>> _getDeviceGoogleAccounts() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return [];
+    }
+    try {
+      final list = await _channel
+          .invokeMethod<List<dynamic>>('getLoggedInGoogleAccounts');
+      return list
+              ?.map((e) => e.toString().trim())
+              .where((e) => e.contains('@'))
+              .toList() ??
+          [];
+    } catch (e) {
+      debugPrint('Device Google accounts lookup notice: $e');
+      return [];
+    }
+  }
+
+  /// Launches the native Android OS picker showing ONLY Google accounts logged on the phone
+  static Future<String?> _pickDeviceGoogleAccount() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return null;
+    }
+    try {
+      final chosen = await _channel.invokeMethod<String>('pickGoogleAccount');
+      if (chosen != null && chosen.trim().contains('@')) {
+        return chosen.trim();
+      }
+    } catch (e) {
+      debugPrint('Native Google account picker notice: $e');
+    }
+    return null;
+  }
+
+  /// Triggers Google Account selection using:
+  /// 1. Live Supabase OAuth (only when enabled in Supabase project settings)
+  /// 2. Real Google accounts logged into the user's phone via Android AccountManager
   static Future<GoogleUserData?> selectGoogleAccount(
     BuildContext context, {
     SupabaseClient? supabaseClient,
   }) async {
-    // 1. If Supabase client is active, attempt OAuth
-    if (supabaseClient != null) {
+    // 1. Only launch Supabase browser OAuth if Google provider is actually enabled in Supabase
+    if (supabaseClient != null && await _isSupabaseGoogleOAuthEnabled()) {
       try {
         final initiated = await supabaseClient.auth.signInWithOAuth(
           OAuthProvider.google,
@@ -73,61 +187,187 @@ class GoogleAuthService {
           return GoogleUserData(
             email: user.email ?? (meta['email'] ?? '').toString(),
             fullName: fullName,
-            firstName: (meta['given_name'] ?? split['firstName'] ?? '').toString(),
-            lastName: (meta['family_name'] ?? split['lastName'] ?? '').toString(),
+            firstName:
+                (meta['given_name'] ?? split['firstName'] ?? '').toString(),
+            lastName:
+                (meta['family_name'] ?? split['lastName'] ?? '').toString(),
             photoUrl: (meta['avatar_url'] ?? meta['picture'])?.toString(),
             id: user.id,
           );
         }
       } catch (e) {
         debugPrint('Supabase OAuth notice: $e');
-        // Fallback to dialog picker so user experience is not blocked in local dev/testing
       }
     }
 
-    // 2. Interactive Google Account Picker Modal (Native Google Account selection experience)
+    // 2. Check real Google accounts logged onto the user's Android phone
+    final deviceAccounts = await _getDeviceGoogleAccounts();
+
     if (!context.mounted) return null;
+
+    // On Android, if no account is visible yet (Android 8+ privacy until user picks one),
+    // open the native Android OS account picker showing only logged-in Google accounts.
+    if (deviceAccounts.isEmpty &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android) {
+      final pickedEmail = await _pickDeviceGoogleAccount();
+      if (pickedEmail != null) {
+        return _buildUserDataFromEmail(pickedEmail);
+      }
+      if (!context.mounted) return null;
+      // Refresh in case user added/granted an account before dismissing
+      final refreshed = await _getDeviceGoogleAccounts();
+      if (!context.mounted) return null;
+      return await showModalBottomSheet<GoogleUserData>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (ctx) => _DeviceGoogleAccountSheet(
+          deviceAccounts: refreshed,
+          onPickFromDevice: _pickDeviceGoogleAccount,
+        ),
+      );
+    }
+
+    // 3. Show CivilConnect Google Account Picker populated ONLY with logged-in device accounts
     return await showModalBottomSheet<GoogleUserData>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => const _GoogleAccountPickerSheet(),
+      builder: (ctx) => _DeviceGoogleAccountSheet(
+        deviceAccounts: deviceAccounts,
+        onPickFromDevice: _pickDeviceGoogleAccount,
+      ),
     );
+  }
+
+  /// Persists a locally-indexed mapping from Google email to account details
+  /// so Google Sign-In works even when signing out or offline.
+  static Future<void> saveLinkedAccountLocally({
+    required String email,
+    required String role,
+    required String name,
+    required String phone,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_localRegistryKey);
+      final Map<String, dynamic> registry = raw != null && raw.isNotEmpty
+          ? Map<String, dynamic>.from(jsonDecode(raw) as Map)
+          : <String, dynamic>{};
+      registry[cleanEmail] = {
+        'email': cleanEmail,
+        'role': role,
+        'name': name,
+        'phone': phone,
+      };
+      await prefs.setString(_localRegistryKey, jsonEncode(registry));
+    } catch (e) {
+      debugPrint('Local account index save notice: $e');
+    }
+  }
+
+  /// Checks whether the selected Google email is already linked to an existing
+  /// CivilConnect account (in Supabase `profiles` or local registered index).
+  static Future<LinkedGoogleAccount?> findLinkedAccount({
+    required String email,
+    SupabaseClient? supabaseClient,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty) return null;
+
+    // 1. Check Supabase `profiles` table
+    if (supabaseClient != null) {
+      try {
+        final row = await supabaseClient
+            .from('profiles')
+            .select('role, full_name, phone, email')
+            .ilike('email', cleanEmail)
+            .maybeSingle()
+            .timeout(const Duration(seconds: 4));
+
+        if (row != null) {
+          return LinkedGoogleAccount(
+            email: (row['email'] ?? cleanEmail).toString(),
+            role: (row['role'] ?? 'customer').toString(),
+            name: (row['full_name'] ?? '').toString(),
+            phone: (row['phone'] ?? '').toString(),
+          );
+        }
+      } catch (e) {
+        debugPrint('Supabase linked account lookup notice: $e');
+      }
+    }
+
+    // 2. Check local registered accounts index in SharedPreferences
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_localRegistryKey);
+      if (raw != null && raw.isNotEmpty) {
+        final Map<String, dynamic> registry =
+            Map<String, dynamic>.from(jsonDecode(raw) as Map);
+        final entry = registry[cleanEmail];
+        if (entry is Map) {
+          return LinkedGoogleAccount(
+            email: (entry['email'] ?? cleanEmail).toString(),
+            role: (entry['role'] ?? 'customer').toString(),
+            name: (entry['name'] ?? '').toString(),
+            phone: (entry['phone'] ?? '').toString(),
+          );
+        }
+      }
+
+      // Also check active session email if present
+      final savedEmail = prefs.getString('user_email')?.trim().toLowerCase();
+      if (savedEmail == cleanEmail) {
+        return LinkedGoogleAccount(
+          email: cleanEmail,
+          role: prefs.getString('user_role') ?? 'customer',
+          name: prefs.getString('user_name') ?? '',
+          phone: prefs.getString('user_phone') ?? '',
+        );
+      }
+    } catch (e) {
+      debugPrint('Local linked account lookup notice: $e');
+    }
+
+    return null;
   }
 }
 
-class _GoogleAccountPickerSheet extends StatefulWidget {
-  const _GoogleAccountPickerSheet();
+class _DeviceGoogleAccountSheet extends StatefulWidget {
+  final List<String> deviceAccounts;
+  final Future<String?> Function() onPickFromDevice;
+
+  const _DeviceGoogleAccountSheet({
+    required this.deviceAccounts,
+    required this.onPickFromDevice,
+  });
 
   @override
-  State<_GoogleAccountPickerSheet> createState() => _GoogleAccountPickerSheetState();
+  State<_DeviceGoogleAccountSheet> createState() =>
+      _DeviceGoogleAccountSheetState();
 }
 
-class _GoogleAccountPickerSheetState extends State<_GoogleAccountPickerSheet> {
+class _DeviceGoogleAccountSheetState extends State<_DeviceGoogleAccountSheet> {
   final _customEmailController = TextEditingController();
   final _customNameController = TextEditingController();
+  late List<String> _accounts;
   bool _showCustomInput = false;
 
-  final List<Map<String, String>> _sampleAccounts = [
-    {
-      'name': 'Rameshchandra Patel',
-      'email': 'ramesh.patel@gmail.com',
-      'initial': 'R',
-      'color': '0xFF1E88E5',
-    },
-    {
-      'name': 'Amitkumar Shah',
-      'email': 'amit.shah.civil@gmail.com',
-      'initial': 'A',
-      'color': '0xFFE53935',
-    },
-    {
-      'name': 'Pooja Sharma',
-      'email': 'pooja.sharma.ahmedabad@gmail.com',
-      'initial': 'P',
-      'color': '0xFF43A047',
-    },
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _accounts = List<String>.from(widget.deviceAccounts);
+    // If no device accounts are present (e.g. Desktop/Web or none logged in on phone),
+    // show manual/device option without any fake preset suggestions.
+    if (_accounts.isEmpty &&
+        (kIsWeb || defaultTargetPlatform != TargetPlatform.android)) {
+      _showCustomInput = true;
+    }
+  }
 
   @override
   void dispose() {
@@ -136,17 +376,16 @@ class _GoogleAccountPickerSheetState extends State<_GoogleAccountPickerSheet> {
     super.dispose();
   }
 
-  void _selectPreset(String name, String email) {
-    final split = GoogleAuthService.splitFullName(name);
-    Navigator.pop(
-      context,
-      GoogleUserData(
-        email: email,
-        fullName: name,
-        firstName: split['firstName'] ?? '',
-        lastName: split['lastName'] ?? '',
-      ),
-    );
+  void _selectDeviceEmail(String email) {
+    Navigator.pop(context, GoogleAuthService._buildUserDataFromEmail(email));
+  }
+
+  Future<void> _launchNativePicker() async {
+    final picked = await widget.onPickFromDevice();
+    if (!mounted) return;
+    if (picked != null) {
+      Navigator.pop(context, GoogleAuthService._buildUserDataFromEmail(picked));
+    }
   }
 
   void _submitCustom() {
@@ -154,31 +393,35 @@ class _GoogleAccountPickerSheetState extends State<_GoogleAccountPickerSheet> {
     final name = _customNameController.text.trim();
     if (email.isEmpty || !email.contains('@')) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid Google email address')),
+        const SnackBar(
+          content: Text('Please enter a valid Google email address'),
+        ),
       );
       return;
     }
-    final split = GoogleAuthService.splitFullName(name.isNotEmpty ? name : email.split('@')[0]);
     Navigator.pop(
       context,
-      GoogleUserData(
-        email: email,
-        fullName: name.isNotEmpty ? name : (split['firstName'] ?? ''),
-        firstName: split['firstName'] ?? '',
-        lastName: split['lastName'] ?? '',
-      ),
+      GoogleAuthService._buildUserDataFromEmail(email, name: name),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final bool isAndroid =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
     return Container(
       decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        color: CivilConnectColors.pureWhite,
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(CivilConnectRadius.bottomSheetTop),
+        ),
+        border: Border(
+          top: BorderSide(color: CivilConnectColors.carbonBlack, width: 2),
+        ),
       ),
       padding: EdgeInsets.only(
-        top: 20,
+        top: 16,
         left: 20,
         right: 20,
         bottom: MediaQuery.of(context).viewInsets.bottom + 24,
@@ -189,140 +432,201 @@ class _GoogleAccountPickerSheetState extends State<_GoogleAccountPickerSheet> {
         children: [
           Center(
             child: Container(
-              width: 40,
+              width: 42,
               height: 4,
               decoration: BoxDecoration(
-                color: AppTheme.slate200,
+                color: CivilConnectColors.borderColor,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 18),
           Row(
             children: [
-              Image.network(
-                'https://www.gstatic.com/images/branding/product/2x/googleg_48dp.png',
-                width: 26,
-                height: 26,
-                errorBuilder: (context, error, stackTrace) => const Icon(
-                  Icons.account_circle,
-                  color: AppTheme.primaryIndigo,
-                  size: 26,
+              Container(
+                width: 38,
+                height: 38,
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: CivilConnectColors.warmWhite,
+                  borderRadius:
+                      BorderRadius.circular(CivilConnectRadius.smallIcon),
+                  border: Border.all(color: CivilConnectColors.borderColor),
+                ),
+                child: SvgPicture.asset(
+                  'assets/illustrations/google_g_logo.svg',
                 ),
               ),
-              const SizedBox(width: 10),
-              const Text(
-                'Choose a Google Account',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.slate900,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Choose a Google Account',
+                      style: CivilConnectTypography.sectionHeading(),
+                    ),
+                    Text(
+                      'to continue with CivilConnect',
+                      style: CivilConnectTypography.supporting(size: 13),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          const Text(
-            'to continue with CivilHand Registration',
-            style: TextStyle(fontSize: 13, color: AppTheme.slate500),
-          ),
           const SizedBox(height: 16),
-          const Divider(height: 1, color: AppTheme.slate100),
+          const Divider(height: 1, color: CivilConnectColors.borderColor),
           const SizedBox(height: 12),
 
           if (!_showCustomInput) ...[
-            ..._sampleAccounts.map((acc) {
-              final color = Color(int.parse(acc['color']!));
-              return ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                leading: CircleAvatar(
-                  backgroundColor: color,
-                  child: Text(
-                    acc['initial']!,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
+            if (_accounts.isNotEmpty) ...[
+              ..._accounts.map((email) {
+                final data = GoogleAuthService._buildUserDataFromEmail(email);
+                final initial =
+                    email.isNotEmpty ? email[0].toUpperCase() : 'G';
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  decoration: BoxDecoration(
+                    color: CivilConnectColors.warmWhite,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: CivilConnectColors.borderColor),
+                  ),
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
                     ),
+                    leading: CircleAvatar(
+                      backgroundColor: CivilConnectColors.signatureYellow,
+                      child: Text(
+                        initial,
+                        style: CivilConnectTypography.cardTitle(
+                          color: CivilConnectColors.carbonBlack,
+                        ),
+                      ),
+                    ),
+                    title: Text(
+                      data.fullName.isNotEmpty ? data.fullName : email,
+                      style: CivilConnectTypography.cardTitle(),
+                    ),
+                    subtitle: Text(
+                      email,
+                      style: CivilConnectTypography.supporting(size: 12.5),
+                    ),
+                    trailing: const Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 18,
+                      color: CivilConnectColors.carbonBlack,
+                    ),
+                    onTap: () => _selectDeviceEmail(email),
+                  ),
+                );
+              }),
+            ] else ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: CivilConnectColors.warmWhite,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: CivilConnectColors.borderColor),
+                ),
+                child: Text(
+                  'No Google account was selected from your phone. Choose an account logged into your device or enter your Google email below.',
+                  style: CivilConnectTypography.supporting(size: 13),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (isAndroid) ...[
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: CivilConnectColors.signatureYellow,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: CivilConnectColors.carbonBlack),
+                  ),
+                  child: const Icon(
+                    Icons.phonelink_setup_rounded,
+                    color: CivilConnectColors.carbonBlack,
+                    size: 20,
                   ),
                 ),
                 title: Text(
-                  acc['name']!,
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  'Choose Google account on this phone',
+                  style: CivilConnectTypography.formLabel(),
                 ),
-                subtitle: Text(
-                  acc['email']!,
-                  style: const TextStyle(fontSize: 12, color: AppTheme.slate500),
-                ),
-                onTap: () => _selectPreset(acc['name']!, acc['email']!),
-              );
-            }),
-            const Divider(height: 24, color: AppTheme.slate100),
+                onTap: _launchNativePicker,
+              ),
+            ],
             ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 6),
               leading: Container(
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: AppTheme.slate100,
+                  color: CivilConnectColors.lightNeutral,
                   borderRadius: BorderRadius.circular(20),
                 ),
-                child: const Icon(Icons.person_add_alt_1_rounded, color: AppTheme.slate700, size: 20),
+                child: const Icon(
+                  Icons.person_add_alt_1_rounded,
+                  color: CivilConnectColors.carbonBlack,
+                  size: 20,
+                ),
               ),
-              title: const Text(
+              title: Text(
                 'Use another Google account',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                style: CivilConnectTypography.formLabel(),
               ),
               onTap: () => setState(() => _showCustomInput = true),
             ),
           ] else ...[
-            const Text(
+            Text(
               'Enter Your Google Account',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _customNameController,
-              decoration: InputDecoration(
-                labelText: 'Full Name',
-                hintText: 'e.g. Ramesh Patel',
-                prefixIcon: const Icon(Icons.badge_outlined),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
+              style: CivilConnectTypography.cardTitle(),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _customEmailController,
-              keyboardType: TextInputType.emailAddress,
-              decoration: InputDecoration(
-                labelText: 'Google Email',
-                hintText: 'e.g. ramesh.patel@gmail.com',
-                prefixIcon: const Icon(Icons.email_outlined),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
+            CivilConnectTextField(
+              controller: _customNameController,
+              label: 'Full Name',
+              hintText: 'e.g. Taher Bootwala',
+              prefixIcon: Icons.badge_outlined,
+              textCapitalization: TextCapitalization.words,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
+            CivilConnectTextField(
+              controller: _customEmailController,
+              label: 'Google Email',
+              hintText: 'e.g. yourname@gmail.com',
+              prefixIcon: Icons.email_outlined,
+              keyboardType: TextInputType.emailAddress,
+            ),
+            const SizedBox(height: 18),
             Row(
               children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => setState(() => _showCustomInput = false),
-                    style: OutlinedButton.styleFrom(
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
+                if (_accounts.isNotEmpty || isAndroid) ...[
+                  Expanded(
+                    flex: 2,
+                    child: CivilConnectSecondaryButton(
+                      label: 'Back',
+                      backgroundColor: CivilConnectColors.warmWhite,
+                      foregroundColor: CivilConnectColors.carbonBlack,
+                      borderColor: CivilConnectColors.carbonBlack,
+                      onPressed: () => setState(() => _showCustomInput = false),
                     ),
-                    child: const Text('Back'),
                   ),
-                ),
-                const SizedBox(width: 12),
+                  const SizedBox(width: 12),
+                ],
                 Expanded(
-                  child: ElevatedButton(
+                  flex: 3,
+                  child: CivilConnectPrimaryButton(
+                    label: 'Continue',
+                    showArrow: true,
                     onPressed: _submitCustom,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.primaryIndigo,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    child: const Text('Select Account', style: TextStyle(fontWeight: FontWeight.w700)),
                   ),
                 ),
               ],

@@ -1,4 +1,4 @@
-// CivilHand Mobile & Web Application
+// CivilConnect Mobile & Web Application
 // Unified role-based experience: Customer, Professional, and Admin
 
 import 'package:flutter/material.dart';
@@ -91,7 +91,22 @@ class _CivilHandAppState extends State<CivilHandApp> {
 
   void _handleSignOut() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.clear();
+    for (final key in const [
+      'is_authenticated',
+      'user_role',
+      'user_name',
+      'user_first_name',
+      'user_last_name',
+      'user_phone',
+      'user_email',
+      'user_gender',
+      'user_dob',
+      'user_age',
+      'kyc_status',
+      'user_skills',
+    ]) {
+      await prefs.remove(key);
+    }
 
     setState(() {
       _isAuthenticated = false;

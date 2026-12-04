@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
 import '../../core/theme.dart';
 import '../../providers/app_providers.dart';
@@ -17,6 +18,7 @@ import '../../widgets/civilconnect/civilconnect_auth_header.dart';
 import '../../widgets/civilconnect/civilconnect_buttons.dart';
 import '../../widgets/civilconnect/civilconnect_google_button.dart';
 import '../../widgets/civilconnect/civilconnect_patterns.dart';
+import '../../widgets/civilconnect/civilconnect_progress_indicator.dart';
 import '../../widgets/civilconnect/civilconnect_role_selector.dart';
 import '../../widgets/civilconnect/civilconnect_text_field.dart';
 import 'professional_signup_screen.dart';
@@ -51,18 +53,33 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
   final _ageController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
+  final _signUpPhoneOtpController = TextEditingController();
 
   DateTime? _selectedDob;
   String _selectedGender = 'Male';
   bool _isGoogleConnected = false;
   String? _googleAvatarUrl;
+  String? _googleVerifiedEmail;
   bool _obscurePass = true;
   bool _obscureConfirm = true;
+
+  // Progressive Customer Create Account steps:
+  // 1: Google quick fill, First/Last Name, Gender, DOB & Age
+  // 2: Phone number, Email address & verifications (+ Back button)
+  // 3: Account password & Confirm password (+ Back button & Create Account)
+  int _signUpStep = 1;
+  bool _isSignUpPhoneOtpSent = false;
+  bool _isSignUpPhoneVerified = false;
+  bool _isVerifyingSignUpPhone = false;
 
   bool _isOtpSent = false;
   bool _isLoading = false;
   bool _showVerificationSuccess = false;
   String _selectedRole = 'customer'; // 'customer' or 'professional'
+  GoogleUserData? _signInNotFoundGoogleData;
+  LinkedGoogleAccount? _signUpDuplicateAccount;
+  bool _isCheckingEmail = false;
+  String _successBannerMessage = 'Welcome to CivilConnect!';
 
   // Resend countdown & invalid OTP shake animation
   Timer? _resendTimer;
@@ -123,36 +140,145 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     _ageController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
+    _signUpPhoneOtpController.dispose();
     super.dispose();
   }
 
-  // --- Google Account Selection & Autofill ---
+  // --- Google Account Selection & Autofill / Sign In & Duplicate Verification ---
   void _handleGoogleAccountSelection() async {
-    final supabase = ref.read(supabaseClientProvider);
+    if (_isLoading || _isCheckingEmail) return;
+    SupabaseClient? supabase;
+    try {
+      supabase = ref.read(supabaseClientProvider);
+    } catch (_) {}
+
     final googleData = await GoogleAuthService.selectGoogleAccount(
       context,
       supabaseClient: supabase,
     );
 
-    if (googleData != null) {
+    if (googleData == null || !mounted) return;
+
+    // On Sign In page: verify if this Google account is already linked to an existing account
+    if (!_isSignUp) {
       setState(() {
-        _isGoogleConnected = true;
-        _emailController.text = googleData.email;
-        _firstNameController.text = googleData.firstName;
-        _lastNameController.text = googleData.lastName;
-        _nameController.text = googleData.fullName;
-        _googleAvatarUrl = googleData.photoUrl;
+        _isLoading = true;
+        _signInNotFoundGoogleData = null;
       });
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: CivilConnectColors.success,
-            content: Text('Google account linked: ${googleData.email} ✓'),
+      final linked = await GoogleAuthService.findLinkedAccount(
+        email: googleData.email,
+        supabaseClient: supabase,
+      );
+
+      if (!mounted) return;
+
+      if (linked != null) {
+        final prefs = await SharedPreferences.getInstance();
+        final resolvedName = linked.name.trim().isNotEmpty
+            ? linked.name.trim()
+            : (googleData.fullName.trim().isNotEmpty
+                ? googleData.fullName.trim()
+                : (linked.role == 'professional' ? 'Professional' : 'Customer'));
+        await prefs.setBool('is_authenticated', true);
+        await prefs.setString('user_role', linked.role);
+        await prefs.setString('user_name', resolvedName);
+        await prefs.setString('user_phone', linked.phone);
+        await prefs.setString('user_email', linked.email);
+
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+          _isGoogleConnected = true;
+          _successBannerMessage = 'Signed in as $resolvedName';
+          _showVerificationSuccess = true;
+        });
+
+        await Future.delayed(
+          CivilConnectMotion.effectiveDuration(
+            context,
+            CivilConnectDurations.successfulVerification,
           ),
         );
+        if (mounted) {
+          widget.onAuthenticated(linked.role, resolvedName, linked.phone);
+        }
+        return;
       }
+
+      // Not linked to any account yet -> show clear message to login with OTP or create a new account
+      setState(() {
+        _isLoading = false;
+        _isGoogleConnected = false;
+        _signInNotFoundGoogleData = googleData;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: CivilConnectColors.error,
+          content: Text(
+            'No account found. Please try to login with OTP or create a new account.',
+          ),
+          duration: Duration(seconds: 4),
+        ),
+      );
+      return;
     }
+
+    // On Create Account page: check that email does NOT already exist before linking
+    setState(() {
+      _isCheckingEmail = true;
+      _signUpDuplicateAccount = null;
+    });
+
+    final existing = await GoogleAuthService.findLinkedAccount(
+      email: googleData.email,
+      supabaseClient: supabase,
+    );
+
+    if (!mounted) return;
+
+    if (existing != null) {
+      setState(() {
+        _isCheckingEmail = false;
+        _isGoogleConnected = false;
+        _googleVerifiedEmail = null;
+        _signUpDuplicateAccount = existing;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: CivilConnectColors.error,
+          content: Text(
+            'An account with ${existing.email} already exists. Please sign in instead.',
+          ),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
+
+    // New email -> link & auto-fill
+    setState(() {
+      _isCheckingEmail = false;
+      _signUpDuplicateAccount = null;
+      _isGoogleConnected = true;
+      _googleVerifiedEmail = googleData.email;
+      _emailController.text = googleData.email;
+      if (_firstNameController.text.trim().isEmpty || _signUpStep == 1) {
+        _firstNameController.text = googleData.firstName;
+      }
+      if (_lastNameController.text.trim().isEmpty || _signUpStep == 1) {
+        _lastNameController.text = googleData.lastName;
+      }
+      _nameController.text = googleData.fullName;
+      _googleAvatarUrl = googleData.photoUrl;
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: CivilConnectColors.success,
+        content: Text('Google account linked: ${googleData.email} ✓'),
+      ),
+    );
   }
 
   // --- Date of Birth Picker & Live Age Calculation ---
@@ -173,6 +299,189 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         final calculatedAge = GoogleAuthService.calculateAge(picked);
         _ageController.text = calculatedAge.toString();
       });
+    }
+  }
+
+  // --- Progressive Customer Registration Step Navigation & Verifications ---
+  void _proceedToSignUpStep2() {
+    final firstName = _firstNameController.text.trim();
+    final lastName = _lastNameController.text.trim();
+    final dob = _dobController.text.trim();
+    final age = int.tryParse(_ageController.text.trim()) ?? 0;
+
+    if (firstName.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter your first name')),
+      );
+      return;
+    }
+    if (lastName.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter your last name')),
+      );
+      return;
+    }
+    if (dob.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select your Date of Birth (DOB)'),
+        ),
+      );
+      return;
+    }
+    if (age <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a valid age')),
+      );
+      return;
+    }
+    setState(() => _signUpStep = 2);
+  }
+
+  void _proceedToSignUpStep3() async {
+    if (_isCheckingEmail) return;
+    final phone = _phoneController.text.trim();
+    final email = _emailController.text.trim();
+
+    if (phone.length < 10) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter a valid 10-digit mobile number'),
+        ),
+      );
+      return;
+    }
+    if (email.isEmpty || !email.contains('@')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please link your Google account or provide a valid email'),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isCheckingEmail = true;
+      _signUpDuplicateAccount = null;
+    });
+
+    SupabaseClient? supabase;
+    try {
+      supabase = ref.read(supabaseClientProvider);
+    } catch (_) {}
+
+    final existing = await GoogleAuthService.findLinkedAccount(
+      email: email,
+      supabaseClient: supabase,
+    );
+
+    if (!mounted) return;
+    if (existing != null) {
+      setState(() {
+        _isCheckingEmail = false;
+        _signUpDuplicateAccount = existing;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: CivilConnectColors.error,
+          content: Text(
+            'An account with ${existing.email} already exists. Please sign in instead.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isCheckingEmail = false;
+      _signUpStep = 3;
+    });
+  }
+
+  void _sendSignUpPhoneOtp() async {
+    if (_isVerifyingSignUpPhone) return;
+    final phone = _phoneController.text.trim();
+    if (phone.length < 10) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter a valid 10-digit mobile number'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isVerifyingSignUpPhone = true);
+    final formattedPhone = phone.startsWith('+91') ? phone : '+91$phone';
+    try {
+      await Msg91Service.sendOtp(formattedPhone);
+      if (!mounted) return;
+      setState(() {
+        _isSignUpPhoneOtpSent = true;
+        _isVerifyingSignUpPhone = false;
+        _signUpPhoneOtpController.clear();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: CivilConnectColors.success,
+          content: Text('OTP sent to $formattedPhone!'),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isVerifyingSignUpPhone = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text(e.toString().replaceAll('Exception: ', '')),
+          ),
+        );
+      }
+    }
+  }
+
+  void _verifySignUpPhoneOtp() async {
+    if (_isVerifyingSignUpPhone) return;
+    final otp = _signUpPhoneOtpController.text.trim();
+    if (otp.length != 6) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter the 6-digit Mobile OTP')),
+      );
+      return;
+    }
+
+    setState(() => _isVerifyingSignUpPhone = true);
+    final phone = _phoneController.text.trim();
+    final formattedPhone = phone.startsWith('+91') ? phone : '+91$phone';
+
+    try {
+      final isValid = await Msg91Service.verifyOtp(
+        rawPhone: formattedPhone,
+        otp: otp,
+      );
+      if (!isValid) {
+        throw Exception('Invalid OTP. Please check the code sent to your phone.');
+      }
+      if (!mounted) return;
+      setState(() {
+        _isSignUpPhoneVerified = true;
+        _isVerifyingSignUpPhone = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: CivilConnectColors.success,
+          content: Text('Mobile number verified successfully! ✓'),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isVerifyingSignUpPhone = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text(e.toString().replaceAll('Exception: ', '')),
+          ),
+        );
+      }
     }
   }
 
@@ -264,6 +573,13 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       await prefs.setString('user_dob', dob);
       await prefs.setInt('user_age', age);
 
+      await GoogleAuthService.saveLinkedAccountLocally(
+        email: email,
+        role: _selectedRole,
+        name: fullName,
+        phone: formattedPhone,
+      );
+
       final supabase = ref.read(supabaseClientProvider);
       final currentUser = supabase.auth.currentUser;
       if (currentUser != null) {
@@ -288,6 +604,9 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       if (!mounted) return;
       setState(() {
         _isLoading = false;
+        _successBannerMessage = _isSignUp
+            ? 'Welcome to CivilConnect!'
+            : 'Signed in successfully';
         _showVerificationSuccess = true;
       });
       await Future.delayed(
@@ -441,6 +760,9 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       if (!mounted) return;
       setState(() {
         _isLoading = false;
+        _successBannerMessage = _isSignUp
+            ? 'Welcome to CivilConnect!'
+            : 'Signed in successfully';
         _showVerificationSuccess = true;
       });
       await Future.delayed(
@@ -473,15 +795,66 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       setState(() => _isOtpSent = false);
       return;
     }
+    if (_isSignUp && _selectedRole == 'customer' && _signUpStep > 1) {
+      setState(() => _signUpStep--);
+      return;
+    }
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
   }
 
+  String _headerHeading() {
+    if (_isOtpSent) return 'Verify your\nnumber.';
+    if (!_isSignUp) return 'Good to have\nyou back.';
+    if (_selectedRole == 'professional') return 'Let\'s get\nstarted.';
+    switch (_signUpStep) {
+      case 1:
+        return 'Let\'s get\nstarted.';
+      case 2:
+        return 'Stay\nconnected.';
+      default:
+        return 'Secure your\naccount.';
+    }
+  }
+
+  String _headerSubtitle() {
+    if (_isOtpSent) {
+      return 'Enter the 6-digit code sent to +91 ${_phoneController.text}';
+    }
+    if (!_isSignUp) return 'Sign in to continue with CivilConnect.';
+    if (_selectedRole == 'professional') {
+      return 'Join CivilConnect as a verified professional.';
+    }
+    switch (_signUpStep) {
+      case 1:
+        return 'Tell us about yourself or quick-fill with Google.';
+      case 2:
+        return 'Add and verify your mobile number and email address.';
+      default:
+        return 'You\'re almost there — set a strong password.';
+    }
+  }
+
+  String _signUpStepTitle() {
+    switch (_signUpStep) {
+      case 1:
+        return 'Personal & Google';
+      case 2:
+        return 'Contact & Verification';
+      default:
+        return 'Account Security';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final bool canGoBack =
-        _isOtpSent || widget.showBackButton || Navigator.of(context).canPop();
+    final bool isMultiStepBack =
+        _isSignUp && _selectedRole == 'customer' && _signUpStep > 1;
+    final bool canGoBack = _isOtpSent ||
+        isMultiStepBack ||
+        widget.showBackButton ||
+        Navigator.of(context).canPop();
 
     if (_showVerificationSuccess) {
       return Scaffold(
@@ -491,9 +864,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
             child: Padding(
               padding: const EdgeInsets.all(32),
               child: CivilConnectSuccessCheckmark(
-                label: _isSignUp
-                    ? 'Welcome to CivilConnect!'
-                    : 'Signed in successfully',
+                label: _successBannerMessage,
               ),
             ),
           ),
@@ -519,27 +890,34 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                   showBackButton: canGoBack,
                   onBack: canGoBack ? _handleBack : null,
                   isProfessionalTheme: _selectedRole == 'professional',
-                  heading: _isOtpSent
-                      ? 'Verify your\nnumber.'
-                      : (_isSignUp
-                          ? 'Let\'s get\nstarted.'
-                          : 'Good to have\nyou back.'),
-                  subtitle: _isOtpSent
-                      ? 'Enter the 6-digit code sent to +91 ${_phoneController.text}'
-                      : (_isSignUp
-                          ? 'Join CivilConnect with your verified details.'
-                          : 'Sign in to continue with CivilConnect.'),
+                  heading: _headerHeading(),
+                  subtitle: _headerSubtitle(),
                 ),
-                const SizedBox(height: 22),
+                const SizedBox(height: 20),
 
                 if (!_isOtpSent) ...[
-                  // Role Selector (Customer & Professional kept inside Sign In & Create Account)
-                  CivilConnectRoleSelector(
-                    selectedRole: _selectedRole,
-                    onRoleSelected: (role) =>
-                        setState(() => _selectedRole = role),
-                  ),
-                  const SizedBox(height: 24),
+                  if (_isSignUp && _selectedRole == 'customer') ...[
+                    CivilConnectStepProgressBar(
+                      currentStep: _signUpStep,
+                      totalSteps: 3,
+                      stepTitle: _signUpStepTitle(),
+                    ),
+                    const SizedBox(height: 20),
+                  ],
+
+                  // Show Account Type Selector on Sign In, Professional card, and Step 1 of Customer Sign Up
+                  if (!_isSignUp ||
+                      _selectedRole == 'professional' ||
+                      _signUpStep == 1) ...[
+                    CivilConnectRoleSelector(
+                      selectedRole: _selectedRole,
+                      onRoleSelected: (role) => setState(() {
+                        _selectedRole = role;
+                        _signUpStep = 1;
+                      }),
+                    ),
+                    const SizedBox(height: 24),
+                  ],
 
                   AnimatedSwitcher(
                     duration: CivilConnectMotion.effectiveDuration(
@@ -570,8 +948,8 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     }
     if (_isSignUp) {
       return KeyedSubtree(
-        key: const ValueKey('customer_signup_form'),
-        child: _buildCustomerSignUpForm(),
+        key: ValueKey('customer_signup_step_$_signUpStep'),
+        child: _buildCustomerSignUpStep(),
       );
     }
     return KeyedSubtree(
@@ -672,25 +1050,35 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     );
   }
 
-  Widget _buildCustomerSignUpForm() {
+  Widget _buildCustomerSignUpStep() {
+    switch (_signUpStep) {
+      case 1:
+        return _buildCustomerStep1Personal();
+      case 2:
+        return _buildCustomerStep2ContactVerification();
+      default:
+        return _buildCustomerStep3Password();
+    }
+  }
+
+  // --- STEP 1: Google Quick Fill, First Name, Last Name, Gender, DOB & Age ---
+  Widget _buildCustomerStep1Personal() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Section: Google Connection
-        _buildSectionLabel('01', 'Quick Fill with Google'),
-        const SizedBox(height: 10),
         CivilConnectGoogleButton(
           isConnected: _isGoogleConnected,
           connectedEmail: _emailController.text,
-          disconnectedLabel: 'Continue with Google',
+          disconnectedLabel: 'Quick Fill with Google',
           subtitle: 'Auto-fill name & email address',
           onPressed: _handleGoogleAccountSelection,
         ),
-        const SizedBox(height: 24),
+        if (_signUpDuplicateAccount != null) ...[
+          const SizedBox(height: 12),
+          _buildDuplicateAccountAlert(),
+        ],
+        const SizedBox(height: 20),
 
-        // Section: Personal Information
-        _buildSectionLabel('02', 'Tell us about yourself'),
-        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
@@ -718,7 +1106,6 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         ),
         const SizedBox(height: 16),
 
-        // Gender selection chips
         Text(
           'Gender',
           style: CivilConnectTypography.formLabel(
@@ -743,7 +1130,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         ),
         const SizedBox(height: 16),
 
-        // DOB & Live Age
+        // DOB & Live Age (preserved cleanly)
         Row(
           children: [
             Expanded(
@@ -774,54 +1161,236 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                 hintText: 'e.g. 25',
                 prefixIcon: Icons.cake_outlined,
                 keyboardType: TextInputType.number,
-                textInputAction: TextInputAction.next,
+                textInputAction: TextInputAction.done,
               ),
             ),
           ],
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 26),
 
-        // Section: Contact Information
-        _buildSectionLabel('03', 'Stay connected'),
-        const SizedBox(height: 12),
-        CivilConnectTextField(
-          controller: _phoneController,
-          label: 'Mobile Number',
-          hintText: '98765 43210',
-          keyboardType: TextInputType.phone,
-          maxLength: 10,
-          textInputAction: TextInputAction.next,
-          customPrefix: Padding(
-            padding: const EdgeInsets.only(left: 14, right: 10),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '+91',
-                  style: CivilConnectTypography.body(
-                    color: CivilConnectColors.carbonBlack,
-                    weight: FontWeight.w700,
+        CivilConnectPrimaryButton(
+          label: 'Next: Phone & Email',
+          showArrow: true,
+          onPressed: _proceedToSignUpStep2,
+        ),
+        const SizedBox(height: 20),
+        _buildSwitchModeFooter(
+          prompt: 'Already have an account?',
+          actionLabel: 'Sign in',
+          onTap: () => setState(() {
+            _isSignUp = false;
+            _signUpStep = 1;
+          }),
+        ),
+      ],
+    );
+  }
+
+  // --- STEP 2: Phone Number & Email Address + Verifications + Back Button ---
+  Widget _buildCustomerStep2ContactVerification() {
+    final bool isEmailGoogleVerified = _isGoogleConnected &&
+        _googleVerifiedEmail != null &&
+        _emailController.text.trim().toLowerCase() ==
+            _googleVerifiedEmail!.toLowerCase();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Mobile Number + OTP Verification
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Mobile Number', style: CivilConnectTypography.formLabel()),
+            if (_isSignUpPhoneVerified)
+              Row(
+                children: [
+                  const Icon(
+                    Icons.check_circle_rounded,
+                    color: CivilConnectColors.success,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Verified',
+                    style: CivilConnectTypography.supporting(
+                      color: CivilConnectColors.success,
+                      weight: FontWeight.w700,
+                      size: 12,
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: CivilConnectTextField(
+                controller: _phoneController,
+                label: '',
+                hintText: '98765 43210',
+                keyboardType: TextInputType.phone,
+                maxLength: 10,
+                onChanged: (_) {
+                  if (_isSignUpPhoneVerified || _isSignUpPhoneOtpSent) {
+                    setState(() {
+                      _isSignUpPhoneVerified = false;
+                      _isSignUpPhoneOtpSent = false;
+                    });
+                  }
+                },
+                customPrefix: Padding(
+                  padding: const EdgeInsets.only(left: 14, right: 10),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '+91',
+                        style: CivilConnectTypography.body(
+                          color: CivilConnectColors.carbonBlack,
+                          weight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        width: 1,
+                        height: 22,
+                        color: CivilConnectColors.borderColor,
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  width: 1,
-                  height: 22,
-                  color: CivilConnectColors.borderColor,
-                ),
-              ],
+              ),
             ),
-          ),
+            if (!_isSignUpPhoneVerified) ...[
+              const SizedBox(width: 10),
+              CivilConnectAnimatedPressable(
+                enabled: !_isVerifyingSignUpPhone,
+                onTap: _sendSignUpPhoneOtp,
+                child: Container(
+                  height: 56,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                    color: CivilConnectColors.carbonBlack,
+                    borderRadius:
+                        BorderRadius.circular(CivilConnectRadius.inputField),
+                  ),
+                  alignment: Alignment.center,
+                  child: _isVerifyingSignUpPhone && !_isSignUpPhoneOtpSent
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: CivilConnectColors.signatureYellow,
+                          ),
+                        )
+                      : Text(
+                          _isSignUpPhoneOtpSent ? 'Resend' : 'Verify OTP',
+                          style: CivilConnectTypography.button(
+                            color: CivilConnectColors.signatureYellow,
+                            size: 13,
+                          ),
+                        ),
+                ),
+              ),
+            ],
+          ],
         ),
-        const SizedBox(height: 14),
+
+        if (_isSignUpPhoneOtpSent && !_isSignUpPhoneVerified) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: CivilConnectTextField(
+                  controller: _signUpPhoneOtpController,
+                  label: '',
+                  hintText: '6-digit Phone OTP',
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  textAlign: TextAlign.center,
+                  inputStyle: CivilConnectTypography.sectionHeading(),
+                ),
+              ),
+              const SizedBox(width: 10),
+              CivilConnectAnimatedPressable(
+                enabled: !_isVerifyingSignUpPhone,
+                onTap: _verifySignUpPhoneOtp,
+                child: Container(
+                  height: 56,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                    color: CivilConnectColors.success,
+                    borderRadius:
+                        BorderRadius.circular(CivilConnectRadius.inputField),
+                    border: Border.all(
+                      color: CivilConnectColors.carbonBlack,
+                      width: 1.4,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: _isVerifyingSignUpPhone
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: CivilConnectColors.pureWhite,
+                          ),
+                        )
+                      : Text(
+                          'Confirm',
+                          style: CivilConnectTypography.button(
+                            color: CivilConnectColors.pureWhite,
+                            size: 13.5,
+                          ),
+                        ),
+                ),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 20),
+
+        // Email Address + Google Verification Status
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Email Address', style: CivilConnectTypography.formLabel()),
+            if (isEmailGoogleVerified)
+              Row(
+                children: [
+                  const Icon(
+                    Icons.check_circle_rounded,
+                    color: CivilConnectColors.success,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Google Verified',
+                    style: CivilConnectTypography.supporting(
+                      color: CivilConnectColors.success,
+                      weight: FontWeight.w700,
+                      size: 12,
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
         CivilConnectTextField(
           controller: _emailController,
-          label: 'Email Address',
+          label: '',
           hintText: 'amit.shah@gmail.com',
           prefixIcon: Icons.email_outlined,
           keyboardType: TextInputType.emailAddress,
-          textInputAction: TextInputAction.next,
-          suffixWidget: _isGoogleConnected
+          textInputAction: TextInputAction.done,
+          onChanged: (_) => setState(() {}),
+          suffixWidget: isEmailGoogleVerified
               ? const Icon(
                   Icons.check_circle_rounded,
                   color: CivilConnectColors.success,
@@ -829,11 +1398,118 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                 )
               : null,
         ),
-        const SizedBox(height: 24),
+        if (!isEmailGoogleVerified) ...[
+          const SizedBox(height: 12),
+          CivilConnectGoogleButton(
+            isConnected: false,
+            disconnectedLabel: 'Verify Email with Google',
+            subtitle: 'Link your Google account to verify email',
+            onPressed: _handleGoogleAccountSelection,
+          ),
+        ],
+        if (_signUpDuplicateAccount != null) ...[
+          const SizedBox(height: 12),
+          _buildDuplicateAccountAlert(),
+        ],
+        const SizedBox(height: 28),
 
-        // Section: Account Security
-        _buildSectionLabel('04', 'Secure your account'),
-        const SizedBox(height: 12),
+        // Back & Next Buttons
+        Row(
+          children: [
+            Expanded(
+              flex: 2,
+              child: CivilConnectSecondaryButton(
+                label: 'Back',
+                backgroundColor: CivilConnectColors.warmWhite,
+                foregroundColor: CivilConnectColors.carbonBlack,
+                borderColor: CivilConnectColors.carbonBlack,
+                onPressed: () => setState(() => _signUpStep = 1),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 3,
+              child: CivilConnectPrimaryButton(
+                label: 'Next: Password',
+                showArrow: true,
+                isLoading: _isCheckingEmail,
+                onPressed: _proceedToSignUpStep3,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // --- STEP 3: Account Password, Confirm Password, Back Button & Create Account ---
+  Widget _buildCustomerStep3Password() {
+    final fullName =
+        '${_firstNameController.text.trim()} ${_lastNameController.text.trim()}'
+            .trim();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Compact review pill of Steps 1 & 2
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: CivilConnectColors.warmWhite,
+            borderRadius: BorderRadius.circular(CivilConnectRadius.card),
+            border: Border.all(
+              color: CivilConnectColors.borderColor,
+              width: 1.2,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: CivilConnectColors.signatureYellow,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: CivilConnectColors.carbonBlack,
+                        width: 1.2,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      fullName.isNotEmpty ? fullName[0].toUpperCase() : 'C',
+                      style: CivilConnectTypography.cardTitle(),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          fullName,
+                          style: CivilConnectTypography.cardTitle(),
+                        ),
+                        Text(
+                          '+91 ${_phoneController.text.trim()} • ${_emailController.text.trim()}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: CivilConnectTypography.supporting(size: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+
         CivilConnectTextField(
           controller: _passwordController,
           label: 'Account Password',
@@ -857,19 +1533,31 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
               setState(() => _obscureConfirm = !_obscureConfirm),
           textInputAction: TextInputAction.done,
         ),
-        const SizedBox(height: 26),
+        const SizedBox(height: 28),
 
-        CivilConnectPrimaryButton(
-          label: 'Create Account & Get Started',
-          showArrow: true,
-          isLoading: _isLoading,
-          onPressed: _handleCompleteSignUp,
-        ),
-        const SizedBox(height: 20),
-        _buildSwitchModeFooter(
-          prompt: 'Already have an account?',
-          actionLabel: 'Sign in',
-          onTap: () => setState(() => _isSignUp = false),
+        Row(
+          children: [
+            Expanded(
+              flex: 2,
+              child: CivilConnectSecondaryButton(
+                label: 'Back',
+                backgroundColor: CivilConnectColors.warmWhite,
+                foregroundColor: CivilConnectColors.carbonBlack,
+                borderColor: CivilConnectColors.carbonBlack,
+                onPressed: () => setState(() => _signUpStep = 2),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 4,
+              child: CivilConnectPrimaryButton(
+                label: 'Create Account & Get Started',
+                showArrow: true,
+                isLoading: _isLoading,
+                onPressed: _handleCompleteSignUp,
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -914,10 +1602,127 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         CivilConnectGoogleButton(
           disconnectedLabel: 'Sign in with Google',
           subtitle: 'Quick access with your Google account',
-          isConnected: _isGoogleConnected,
-          connectedEmail: _emailController.text,
+          isConnected: false,
           onPressed: _handleGoogleAccountSelection,
         ),
+        if (_signInNotFoundGoogleData != null) ...[
+          const SizedBox(height: 14),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: CivilConnectColors.errorSurface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: CivilConnectColors.error,
+                width: 1.4,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.info_outline_rounded,
+                      color: CivilConnectColors.error,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'No account found',
+                            style: CivilConnectTypography.cardTitle(
+                              color: CivilConnectColors.error,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            'No account is linked with ${_signInNotFoundGoogleData!.email}. Please try to login with OTP or create a new account.',
+                            style: CivilConnectTypography.supporting(
+                              color: CivilConnectColors.carbonBlack,
+                              size: 12.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          setState(() => _signInNotFoundGoogleData = null);
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: CivilConnectColors.carbonBlack,
+                          side: const BorderSide(
+                            color: CivilConnectColors.carbonBlack,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                        ),
+                        child: Text(
+                          'Login with OTP',
+                          style: CivilConnectTypography.supporting(
+                            color: CivilConnectColors.carbonBlack,
+                            weight: FontWeight.w700,
+                            size: 12.5,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () {
+                          final g = _signInNotFoundGoogleData!;
+                          setState(() {
+                            _isSignUp = true;
+                            _signUpStep = 1;
+                            _isGoogleConnected = true;
+                            _googleVerifiedEmail = g.email;
+                            _emailController.text = g.email;
+                            _firstNameController.text = g.firstName;
+                            _lastNameController.text = g.lastName;
+                            _nameController.text = g.fullName;
+                            _googleAvatarUrl = g.photoUrl;
+                            _signInNotFoundGoogleData = null;
+                          });
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: CivilConnectColors.carbonBlack,
+                          foregroundColor: CivilConnectColors.signatureYellow,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                        ),
+                        child: Text(
+                          'Create New Account',
+                          style: CivilConnectTypography.supporting(
+                            color: CivilConnectColors.signatureYellow,
+                            weight: FontWeight.w700,
+                            size: 12.5,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 22),
 
         Row(
@@ -992,7 +1797,11 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         _buildSwitchModeFooter(
           prompt: 'New to CivilConnect?',
           actionLabel: 'Create an account.',
-          onTap: () => setState(() => _isSignUp = true),
+          onTap: () => setState(() {
+            _isSignUp = true;
+            _signUpStep = 1;
+            _signInNotFoundGoogleData = null;
+          }),
         ),
       ],
     );
@@ -1219,38 +2028,82 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     );
   }
 
-  Widget _buildSectionLabel(String numLabel, String title) {
-    return Row(
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: CivilConnectColors.signatureYellow,
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(
-              color: CivilConnectColors.carbonBlack,
-              width: 1.2,
+  Widget _buildDuplicateAccountAlert() {
+    final existing = _signUpDuplicateAccount!;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: CivilConnectColors.errorSurface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: CivilConnectColors.error, width: 1.4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(
+                Icons.error_outline_rounded,
+                color: CivilConnectColors.error,
+                size: 20,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Account already exists',
+                      style: CivilConnectTypography.cardTitle(
+                        color: CivilConnectColors.error,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '${existing.email} is already registered as a ${existing.role} account. Please sign in instead or use another Google account.',
+                      style: CivilConnectTypography.supporting(
+                        color: CivilConnectColors.carbonBlack,
+                        size: 12.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: () {
+                setState(() {
+                  _isSignUp = false;
+                  _signUpStep = 1;
+                  _signUpDuplicateAccount = null;
+                });
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: CivilConnectColors.carbonBlack,
+                foregroundColor: CivilConnectColors.signatureYellow,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 10),
+              ),
+              child: Text(
+                'Go to Sign In',
+                style: CivilConnectTypography.supporting(
+                  color: CivilConnectColors.signatureYellow,
+                  weight: FontWeight.w700,
+                  size: 12.5,
+                ),
+              ),
             ),
           ),
-          child: Text(
-            numLabel,
-            style: CivilConnectTypography.supporting(
-              color: CivilConnectColors.carbonBlack,
-              weight: FontWeight.w800,
-              size: 11,
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            title,
-            style: CivilConnectTypography.sectionHeading(
-              color: CivilConnectColors.carbonBlack,
-            ),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 

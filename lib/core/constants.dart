@@ -12,7 +12,7 @@ class AppConstants {
   // Supabase Config
   static const String supabaseUrl = String.fromEnvironment(
     'SUPABASE_URL',
-    defaultValue: 'https://behfkfciyftvbzvyxetbi.supabase.co',
+    defaultValue: 'https://behkfciyftvbzvyxetbi.supabase.co',
   );
   static const String supabaseAnonKey = String.fromEnvironment(
     'SUPABASE_ANON_KEY',

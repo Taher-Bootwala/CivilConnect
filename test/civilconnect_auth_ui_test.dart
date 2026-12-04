@@ -3,10 +3,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:civilhand/core/theme.dart';
 import 'package:civilhand/screens/auth/welcome_screen.dart';
 import 'package:civilhand/screens/auth/phone_auth_screen.dart';
 import 'package:civilhand/screens/auth/professional_signup_screen.dart';
+import 'package:civilhand/services/google_auth_service.dart';
 import 'package:civilhand/widgets/civilconnect/civilconnect_progress_indicator.dart';
 
 void main() {
@@ -161,18 +163,98 @@ void main() {
     expect(find.text('Aadhaar & Google Verification'), findsOneWidget);
     expect(find.text('Start Professional Registration →'), findsOneWidget);
 
-    // Switch back to Customer in Create Account and verify all fields are preserved
+    // Switch back to Customer in Create Account -> Step 1 shows Personal & Google Quick Fill
     await tester.tap(find.text('Customer'));
     await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('STEP 1 OF 3'), findsOneWidget);
+    expect(find.text('Quick Fill with Google'), findsOneWidget);
     expect(find.text('First Name'), findsOneWidget);
     expect(find.text('Last Name'), findsOneWidget);
     expect(find.text('Gender'), findsOneWidget);
     expect(find.text('Date of Birth (DOB)'), findsOneWidget);
     expect(find.text('Age (Years)'), findsOneWidget);
+    expect(find.text('Next: Phone & Email'), findsOneWidget);
+    // Step 2 & Step 3 fields are hidden until proceeding
+    expect(find.text('Account Password'), findsNothing);
+  });
+
+  testWidgets(
+      'Customer Create Account 3-step progressive flow supports Next, Back, and preserves data',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      wrapWithApp(
+        PhoneAuthScreen(
+          initialIsSignUp: true,
+          onAuthenticated: (_, _, _) {},
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Step 1: Enter First Name, Last Name, Gender, DOB & Age
+    expect(find.text('STEP 1 OF 3'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).at(0), 'Amit');
+    await tester.enterText(find.byType(TextField).at(1), 'Shah');
+
+    // Pick DOB via DatePicker
+    final dobBtn = find.byIcon(Icons.edit_calendar_rounded);
+    await tester.ensureVisible(dobBtn);
+    await tester.pump();
+    await tester.tap(dobBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    final nextStep1 = find.text('Next: Phone & Email');
+    await tester.ensureVisible(nextStep1);
+    await tester.pump();
+    await tester.tap(nextStep1);
+    await tester.pumpAndSettle();
+
+    // Step 2: Phone & Email + Verification controls + Back button
+    expect(find.text('STEP 2 OF 3'), findsOneWidget);
     expect(find.text('Mobile Number'), findsOneWidget);
+    expect(find.text('Verify OTP'), findsOneWidget);
     expect(find.text('Email Address'), findsOneWidget);
+    expect(find.text('Verify Email with Google'), findsOneWidget);
+    expect(find.text('Back'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).at(0), '9876543210');
+    await tester.enterText(find.byType(TextField).at(1), 'amit.shah@gmail.com');
+
+    // Test Back button returns to Step 1 and preserves First Name
+    final backBtn = find.text('Back');
+    await tester.ensureVisible(backBtn);
+    await tester.pump();
+    await tester.tap(backBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('STEP 1 OF 3'), findsOneWidget);
+    expect(find.text('Amit'), findsOneWidget);
+
+    // Go forward again to Step 2 -> data preserved -> go to Step 3
+    final nextAgain = find.text('Next: Phone & Email');
+    await tester.ensureVisible(nextAgain);
+    await tester.pump();
+    await tester.tap(nextAgain);
+    await tester.pumpAndSettle();
+    expect(find.text('9876543210'), findsOneWidget);
+
+    final nextStep2 = find.text('Next: Password');
+    await tester.ensureVisible(nextStep2);
+    await tester.pump();
+    await tester.tap(nextStep2);
+    await tester.pumpAndSettle();
+
+    // Step 3: Password & Confirm Password + Back + Create Account & Get Started
+    expect(find.text('STEP 3 OF 3'), findsOneWidget);
     expect(find.text('Account Password'), findsOneWidget);
     expect(find.text('Confirm Password'), findsOneWidget);
+    expect(find.text('Back'), findsOneWidget);
+    expect(find.text('Create Account & Get Started'), findsOneWidget);
   });
 
   testWidgets(
@@ -211,5 +293,88 @@ void main() {
     expect(find.text('Choose Your Account Type'), findsOneWidget);
     expect(find.text('Customer'), findsOneWidget);
     expect(find.text('Professional'), findsOneWidget);
+  });
+
+  test('GoogleAuthService.findLinkedAccount returns bound account if linked, null otherwise',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+
+    // Unlinked Google email -> returns null
+    final unlinked = await GoogleAuthService.findLinkedAccount(
+      email: 'unknown@gmail.com',
+    );
+    expect(unlinked, isNull);
+
+    // Link a Google account -> returns bound account details regardless of case
+    await GoogleAuthService.saveLinkedAccountLocally(
+      email: 'Taher.Test@gmail.com',
+      role: 'professional',
+      name: 'Taher Bootwala',
+      phone: '+919876543210',
+    );
+
+    final linked = await GoogleAuthService.findLinkedAccount(
+      email: 'taher.test@gmail.com',
+    );
+    expect(linked, isNotNull);
+    expect(linked!.role, 'professional');
+    expect(linked.name, 'Taher Bootwala');
+    expect(linked.phone, '+919876543210');
+  });
+
+  testWidgets(
+      'Customer Create Account blocks advancing from Step 2 when email already exists',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await GoogleAuthService.saveLinkedAccountLocally(
+      email: 'existing.user@gmail.com',
+      role: 'customer',
+      name: 'Existing User',
+      phone: '+919988776655',
+    );
+
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      wrapWithApp(
+        PhoneAuthScreen(
+          initialIsSignUp: true,
+          onAuthenticated: (_, _, _) {},
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Fill Step 1 and advance
+    await tester.enterText(find.byType(TextField).at(0), 'Test');
+    await tester.enterText(find.byType(TextField).at(1), 'User');
+    final dobBtn = find.byIcon(Icons.edit_calendar_rounded);
+    await tester.ensureVisible(dobBtn);
+    await tester.pump();
+    await tester.tap(dobBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    final nextStep1 = find.text('Next: Phone & Email');
+    await tester.ensureVisible(nextStep1);
+    await tester.pump();
+    await tester.tap(nextStep1);
+    await tester.pumpAndSettle();
+
+    // Enter duplicate email on Step 2 -> should stay on Step 2 and show duplicate alert
+    await tester.enterText(find.byType(TextField).at(0), '9876543210');
+    await tester.enterText(find.byType(TextField).at(1), 'existing.user@gmail.com');
+
+    final nextStep2 = find.text('Next: Password');
+    await tester.ensureVisible(nextStep2);
+    await tester.pump();
+    await tester.tap(nextStep2);
+    await tester.pumpAndSettle();
+
+    expect(find.text('STEP 2 OF 3'), findsOneWidget);
+    expect(find.text('Account already exists'), findsOneWidget);
+    expect(find.text('Go to Sign In'), findsOneWidget);
   });
 }

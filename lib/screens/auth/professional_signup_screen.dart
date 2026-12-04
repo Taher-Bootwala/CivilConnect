@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
 import '../../core/theme.dart';
 import '../../providers/app_providers.dart';
@@ -103,31 +104,52 @@ class _ProfessionalSignupScreenState
 
   // --- Google Account Selection & Data Autofill ---
   void _handleGoogleAccountSelection() async {
-    final supabase = ref.read(supabaseClientProvider);
+    SupabaseClient? supabase;
+    try {
+      supabase = ref.read(supabaseClientProvider);
+    } catch (_) {}
+
     final googleData = await GoogleAuthService.selectGoogleAccount(
       context,
       supabaseClient: supabase,
     );
 
-    if (googleData != null) {
-      setState(() {
-        _isGoogleConnected = true;
-        _emailController.text = googleData.email;
-        _firstNameController.text = googleData.firstName;
-        _lastNameController.text = googleData.lastName;
-        _nameController.text = googleData.fullName;
-        _googleAvatarUrl = googleData.photoUrl;
-      });
+    if (googleData == null || !mounted) return;
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: CivilConnectColors.success,
-            content: Text('Google account linked: ${googleData.email} ✓'),
+    final existing = await GoogleAuthService.findLinkedAccount(
+      email: googleData.email,
+      supabaseClient: supabase,
+    );
+
+    if (!mounted) return;
+    if (existing != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: CivilConnectColors.error,
+          content: Text(
+            'An account with ${existing.email} already exists! Please sign in instead.',
           ),
-        );
-      }
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      return;
     }
+
+    setState(() {
+      _isGoogleConnected = true;
+      _emailController.text = googleData.email;
+      _firstNameController.text = googleData.firstName;
+      _lastNameController.text = googleData.lastName;
+      _nameController.text = googleData.fullName;
+      _googleAvatarUrl = googleData.photoUrl;
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: CivilConnectColors.success,
+        content: Text('Google account linked: ${googleData.email} ✓'),
+      ),
+    );
   }
 
   // --- Date of Birth Picker & Live Age Calculation ---
@@ -433,6 +455,13 @@ class _ProfessionalSignupScreenState
     await prefs.setInt('user_age', age);
     await prefs.setString('kyc_status', 'pending');
     await prefs.setStringList('user_skills', skills);
+
+    await GoogleAuthService.saveLinkedAccountLocally(
+      email: email,
+      role: 'professional',
+      name: name,
+      phone: phone,
+    );
 
     try {
       final supabase = ref.read(supabaseClientProvider);
