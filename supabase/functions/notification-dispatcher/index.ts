@@ -16,6 +16,7 @@ serve(async (req) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const fcmServerKey = Deno.env.get("FCM_SERVER_KEY") || "dummy_fcm_key";
+    if (!supabaseKey || req.headers.get("Authorization") !== "Bearer " + supabaseKey) return new Response("Forbidden",{status:403});
     const supabase = createClient(supabaseUrl, supabaseKey);
 
     const { user_id, title, body, notification_type, data = {} } = await req.json();

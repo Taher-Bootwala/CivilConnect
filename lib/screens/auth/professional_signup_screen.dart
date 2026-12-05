@@ -1,3 +1,4 @@
+import '../../services/msg91_service.dart';
 // CivilConnect Professional Multi-Step Registration Screen
 // Preserves Aadhaar-compliant identity, dual phone & email verification, multi-skill selection with experience, Aadhaar OTP, and password security.
 
@@ -185,32 +186,17 @@ class _ProfessionalSignupScreenState
       return;
     }
 
-    setState(() => _isPhoneOtpSent = true);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        backgroundColor: CivilConnectColors.carbonBlack,
-        content: Text('Mobile OTP sent! (Demo mode: Use code 123456)'),
-      ),
-    );
+    try {
+      await Msg91Service.sendOtp(phone);
+      if (mounted) setState(() => _isPhoneOtpSent=true);
+    } catch (_) {if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Could not send mobile verification code.')));}
   }
-
-  void _verifyPhoneOtp() {
-    final otp = _phoneOtpController.text.trim();
-    if (otp.length != 6) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter the 6-digit Mobile OTP')),
-      );
-      return;
-    }
-    setState(() => _isPhoneVerified = true);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        backgroundColor: CivilConnectColors.success,
-        content: Text('Phone number verified successfully! ✓'),
-      ),
-    );
+  void _verifyPhoneOtp() async {
+    try {
+      final verified=await Msg91Service.verifyOtp(rawPhone:_phoneController.text,otp:_phoneOtpController.text,role:'worker');
+      if (mounted) setState(() => _isPhoneVerified=verified);
+    } catch (_) {if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Mobile verification failed.')));}
   }
-
   void _proceedToSkills() async {
     final firstName = _firstNameController.text.trim();
     final lastName = _lastNameController.text.trim();
@@ -301,7 +287,7 @@ class _ProfessionalSignupScreenState
           .eq('email', email)
           .maybeSingle();
 
-      if (existingPhone != null) {
+      if (existingPhone != null && existingPhone['id'] != supabase.auth.currentUser?.id) {
         if (mounted) {
           setState(() => _isCheckingDuplicate = false);
           ScaffoldMessenger.of(context).showSnackBar(
@@ -370,45 +356,9 @@ class _ProfessionalSignupScreenState
 
   // --- Step 3 Actions (Aadhaar Verification - Strictly Preserved) ---
   void _sendAadhaarOtp() {
-    final aadhaar = _aadhaarController.text.replaceAll(' ', '').trim();
-    if (aadhaar.length != 12) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid 12-digit Aadhaar number')),
-      );
-      return;
-    }
-
-    setState(() => _isAadhaarOtpSent = true);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        backgroundColor: CivilConnectColors.carbonBlack,
-        content: Text(
-          'UIDAI OTP sent to registered mobile linked with Aadhaar! (Demo code: 888999)',
-        ),
-      ),
-    );
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Identity verification is currently unavailable. Your application cannot be approved until verification is complete.')));
   }
-
-  void _verifyAadhaarOtp() {
-    final otp = _aadhaarOtpController.text.trim();
-    if (otp.length != 6) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter the 6-digit Aadhaar OTP')),
-      );
-      return;
-    }
-
-    setState(() {
-      _isAadhaarVerified = true;
-      _currentStep = 4;
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        backgroundColor: CivilConnectColors.success,
-        content: Text('Aadhaar identity verified successfully! ✓'),
-      ),
-    );
-  }
+  void _verifyAadhaarOtp() => _sendAadhaarOtp();
 
   // --- Step 4 Actions ---
   void _completeRegistration() async {
@@ -479,6 +429,28 @@ class _ProfessionalSignupScreenState
           dob: dob,
           age: age,
           avatarUrl: _googleAvatarUrl,
+        );
+        final allServices = await supabase.from('services').select('id, name');
+        final lowerSkills = skills.map((s) => s.toLowerCase()).toSet();
+        final matchedServiceIds = (allServices as List)
+            .where((s) => lowerSkills.any((sk) =>
+                (s['name'] as String).toLowerCase().contains(sk.split(' ').first)))
+            .map((s) => s['id'] as String)
+            .toList();
+        final expSummary = skills.map((sk) {
+          final yr = _sameExpForAll
+              ? (int.tryParse(_sharedExpController.text.trim()) ?? 3)
+              : (int.tryParse(_skillExperienceControllers[sk]?.text.trim() ?? '') ?? 3);
+          return {'skill': sk, 'years': yr};
+        }).toList();
+        final maxYears = expSummary.isNotEmpty
+            ? expSummary.map((e) => e['years'] as int).reduce((a, b) => a > b ? a : b)
+            : 1;
+        await SupabaseService(supabase).submitProfessionalProfile(
+          bio: expSummary.map((e) => '${e['skill']} (${e['years']} yrs)').join(', '),
+          experienceYears: maxYears,
+          serviceIds: matchedServiceIds,
+          submitForReview: true,
         );
         if (pass.isNotEmpty) {
           await SupabaseService(supabase).updatePassword(pass);
@@ -1171,7 +1143,7 @@ class _ProfessionalSignupScreenState
           CivilConnectTextField(
             controller: _aadhaarOtpController,
             label: 'Enter Aadhaar OTP sent by UIDAI',
-            hintText: '888999',
+            hintText: '6-digit code',
             keyboardType: TextInputType.number,
             maxLength: 6,
             textAlign: TextAlign.center,

@@ -160,6 +160,31 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       supabase = ref.read(supabaseClientProvider);
     } catch (_) {}
 
+    if (!_isSignUp &&
+        supabase != null &&
+        await GoogleAuthService.isSupabaseGoogleOAuthEnabled()) {
+      try {
+        final nextSession = supabase.auth.onAuthStateChange
+            .firstWhere((event) =>
+                event.event == AuthChangeEvent.signedIn && event.session != null)
+            .timeout(const Duration(minutes: 3));
+        await Future.wait([
+          nextSession,
+          supabase.auth.signInWithOAuth(
+            OAuthProvider.google,
+            redirectTo: 'io.supabase.civilhand://login-callback',
+          ),
+        ]);
+        if (mounted) widget.onAuthenticated(_selectedRole, '', '');
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Google sign-in did not complete.')),
+          );
+        }
+      }
+      return;
+    }
     final googleData = await GoogleAuthService.selectGoogleAccount(
       context,
       supabaseClient: supabase,
@@ -561,6 +586,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     try {
       final isValid = await Msg91Service.verifyOtp(
         rawPhone: formattedPhone,
+        role: _selectedRole,
         otp: otp,
       );
       if (!isValid) {
@@ -673,6 +699,8 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     final formattedPhone = phone.startsWith('+91') ? phone : '+91$phone';
 
     try {
+      final authUser=ref.read(supabaseClientProvider).auth.currentUser;
+      if(!_isSignUpPhoneVerified || authUser==null || authUser.phone?.replaceAll('+','')!=formattedPhone.replaceAll('+',''))throw Exception('Verify your mobile number before completing registration.');
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('is_authenticated', true);
       await prefs.setString('user_role', _selectedRole);
@@ -713,6 +741,13 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
           age: age,
           avatarUrl: _googleAvatarUrl,
         );
+        if (_selectedRole == 'customer') {
+          await SupabaseService(supabase).updateCustomerAccount(
+            address: location,
+            lat: _selectedLatitude,
+            lng: _selectedLongitude,
+          );
+        }
         if (pass.isNotEmpty) {
           await SupabaseService(supabase).updatePassword(pass);
         }
@@ -861,6 +896,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     try {
       final isValid = await Msg91Service.verifyOtp(
         rawPhone: formattedPhone,
+        role: _selectedRole,
         otp: otp,
       );
 
@@ -1853,6 +1889,16 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
           ),
         ],
 
+        TextButton(onPressed:() async {
+          final phone=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(title:const Text('Password sign in'),children:[
+            TextField(controller:_phoneController,decoration:const InputDecoration(labelText:'Mobile number')),
+            TextField(controller:_passwordController,obscureText:true,decoration:const InputDecoration(labelText:'Password')),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,_phoneController.text.trim()),child:const Text('Sign in'))]));
+          if(phone==null||!mounted)return;
+          try{await ref.read(supabaseClientProvider).auth.signInWithPassword(phone:phone.startsWith('+')?phone:'+91$phone',password:_passwordController.text);
+          if(mounted)widget.onAuthenticated(_selectedRole,'',phone);}
+          catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Sign-in failed.')));}
+        },child:const Text('Use password')),
         CivilConnectGoogleButton(
           disconnectedLabel: 'Sign in with Google',
           subtitle: 'Quick access with your Google account',

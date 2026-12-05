@@ -102,6 +102,8 @@ class GoogleAuthService {
   }
 
   /// Checks whether Google OAuth is enabled in Supabase project settings before opening browser
+  static Future<bool> isSupabaseGoogleOAuthEnabled() => _isSupabaseGoogleOAuthEnabled();
+
   static Future<bool> _isSupabaseGoogleOAuthEnabled() async {
     if (_supabaseGoogleEnabledCache != null) {
       return _supabaseGoogleEnabledCache!;

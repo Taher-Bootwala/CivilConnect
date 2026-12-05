@@ -21,6 +21,7 @@ serve(async (req) => {
     const senderEmail = Deno.env.get("SENDER_EMAIL") || "no-reply@civilhand.in";
     const senderName = "CivilHand Pro Network";
 
+    if (!supabaseKey || req.headers.get("Authorization") !== "Bearer " + supabaseKey) return new Response("Forbidden",{status:403});
     const supabase = createClient(supabaseUrl, supabaseKey);
     const body = await req.json();
 
@@ -117,6 +118,7 @@ serve(async (req) => {
           htmlContent: emailHtml,
         }),
       });
+      if (!brevoRes.ok) throw new Error("Provider declined email");
       providerResponse = await brevoRes.json();
     } 
     // 2. Alternatively, try Resend if API key exists
@@ -135,15 +137,10 @@ serve(async (req) => {
           html: emailHtml,
         }),
       });
+      if (!resendRes.ok) throw new Error("Provider declined email");
       providerResponse = await resendRes.json();
     } else {
-      // In local development / demo mode when keys are not configured
-      providerUsed = "mock_simulation";
-      providerResponse = {
-        mock_sent: true,
-        to: targetEmail,
-        note: "Neither BREVO_API_KEY nor RESEND_API_KEY was found in environment. Email simulated successfully.",
-      };
+      throw new Error("Email provider unavailable");
     }
 
     return new Response(

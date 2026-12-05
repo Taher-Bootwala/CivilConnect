@@ -21,6 +21,10 @@ serve(async (req) => {
     if (!authHeader) throw new Error("Missing authorization");
     const { data: { user }, error: authErr } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
     if (authErr || !user) throw new Error("Unauthorized");
+    const {data:account}=await supabase.from("profiles").select("role,is_active").eq("id",user.id).single();
+    if (!account?.is_active || !["worker","customer"].includes(account.role)) return new Response("Forbidden",{status:403});
+    if (account.role==="worker" && (await supabase.rpc("worker_eligible",{p_id:user.id})).data!==true) return new Response("Worker restricted",{status:403});
+
 
     const body = await req.json();
     const { action, booking_id } = body;
@@ -50,7 +54,7 @@ serve(async (req) => {
         material_receipt_photos = [],
       } = body;
 
-      if (!labor_charge_paise || labor_charge_paise < 0) {
+      if (![labor_charge_paise,material_charge_paise,visiting_charge_paise].every(v=>Number.isSafeInteger(v)&&v>=0) || labor_charge_paise===0) {
         throw new Error("Valid labor charge is required");
       }
 
@@ -145,10 +149,11 @@ serve(async (req) => {
       const { quote_id, reason, counter_amount_paise } = body;
       if (!reason) throw new Error("Dispute reason is required");
 
-      await supabase
+      const {error:disputeError}=await supabase
         .from("booking_quotes")
         .update({ status: "disputed", customer_response_note: reason, responded_at: new Date().toISOString() })
-        .eq("id", quote_id);
+        .eq("id", quote_id).eq("booking_id",booking_id).eq("status","pending").select("id").single();
+      if(disputeError)throw disputeError;
 
       await supabase.from("disputes").insert({
         booking_id,

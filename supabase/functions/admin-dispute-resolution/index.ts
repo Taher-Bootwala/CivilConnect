@@ -23,19 +23,9 @@ serve(async (req) => {
     const { data: { user }, error: authErr } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
     if (authErr || !user) throw new Error("Unauthorized");
 
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .single();
-
-    if (!profile || profile.role !== "admin") {
-      return new Response(JSON.stringify({ error: "Forbidden: Admin privileges required" }), {
-        status: 403,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
+    const caller = createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY")!, {global:{headers:{Authorization:authHeader}}});
+    const {data:allowed}=await caller.rpc("can_admin",{p_permission:"disputes.resolve"});
+    if (allowed!==true) return new Response("Forbidden",{status:403});
     const body = await req.json();
     const {
       dispute_id,

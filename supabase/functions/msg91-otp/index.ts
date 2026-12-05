@@ -24,7 +24,8 @@ serve(async (req) => {
     const body = await req.json();
     const { action, phone, otp, full_name, role = "customer" } = body;
 
-    if (!phone) {
+    if (!["customer","professional","worker"].includes(role)) throw new Error("Invalid account type");
+    if (typeof phone !== "string" || !/^(?:\+?91)?[6-9]\d{9}$/.test(phone)) {
       return new Response(JSON.stringify({ error: "Mobile number is required" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -33,8 +34,8 @@ serve(async (req) => {
 
     // Clean phone number: MSG91 expects country code without '+' (e.g. 919876543210)
     const cleanPhone = phone.replace(/\D/g, "");
-    const formattedWithPlus = cleanPhone.startsWith("91") ? `+${cleanPhone}` : `+91${cleanPhone}`;
-    const formattedMsg91 = cleanPhone.startsWith("91") ? cleanPhone : `91${cleanPhone}`;
+    const formattedWithPlus = cleanPhone.length === 12 && cleanPhone.startsWith("91") ? `+${cleanPhone}` : `+91${cleanPhone}`;
+    const formattedMsg91 = cleanPhone.length === 12 && cleanPhone.startsWith("91") ? cleanPhone : `91${cleanPhone}`;
 
     // 1. ACTION: SEND OTP VIA WHATSAPP
     if (action === "send_otp") {
@@ -106,55 +107,23 @@ serve(async (req) => {
       }
 
       if (isVerified) {
-        // Check if user profile already exists
-        const { data: existingProfile } = await supabase
-          .from("profiles")
-          .select("*")
-          .eq("phone", formattedWithPlus)
-          .single();
-
-        let userId = existingProfile?.id;
-
-        if (!userId) {
-          // Generate a pseudo-email for Supabase Auth identity
-          const authEmail = `${cleanPhone}@phone.civilhand.com`;
-          const autoPassword = `Ch!${cleanPhone}#${Date.now()}`;
-
-          // Create Supabase Auth user
-          const { data: authUser, error: authErr } = await supabase.auth.admin.createUser({
-            email: authEmail,
-            phone: formattedWithPlus,
-            password: autoPassword,
-            email_confirm: true,
-            phone_confirm: true,
-            user_metadata: { full_name: full_name || "CivilHand User", role },
-          });
-
-          if (authErr) throw authErr;
-          userId = authUser.user.id;
-
-          // Upsert public profile
-          await supabase.from("profiles").upsert({
-            id: userId,
-            full_name: full_name || "CivilHand User",
-            phone: formattedWithPlus,
-            role,
-          });
-
-          if (role === "professional") {
-            await supabase.from("labor_profiles").upsert({ id: userId });
-          } else {
-            await supabase.from("customer_profiles").upsert({ id: userId });
-          }
+        // Bind verified phone to Auth identity; editable profile contact data cannot establish identity.
+        const { data: identity, error: lookupError } = await supabase.rpc("verified_phone_identity", { mobile: formattedWithPlus });
+        if (lookupError) throw lookupError;
+        const expected = role === "professional" ? "worker" : role;
+        if (identity && (identity.role !== expected || !identity.active)) throw new Error("Account type conflict or restricted account");
+        let email = identity?.email;
+        let id = identity?.id;
+        if (!identity) {
+          email = crypto.randomUUID() + "@phone.civilhand.invalid";
+          const { data, error } = await supabase.auth.admin.createUser({ email, phone: formattedWithPlus, email_confirm:true, phone_confirm:true, user_metadata:{ role:expected, full_name:full_name || "" } });
+          if (error) throw error;
+          id = data.user.id;
         }
-
-        // Generate direct access session link
-        const authEmail = `${cleanPhone}@phone.civilhand.com`;
-        const { data: linkData, error: linkErr } = await supabase.auth.admin.generateLink({
-          type: "magiclink",
-          email: authEmail,
-        });
-
+        if (!email) throw new Error("Use the existing phone sign-in provider for this identity");
+        const { data:linkData, error:linkErr } = await supabase.auth.admin.generateLink({type:"magiclink", email});
+        if (linkErr || linkData.user.id !== id) throw new Error("Identity verification failed");
+        const userId = id;
         return new Response(
           JSON.stringify({
             success: true,

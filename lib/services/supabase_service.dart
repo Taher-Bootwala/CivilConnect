@@ -83,20 +83,16 @@ class SupabaseService {
     int? age,
     String? avatarUrl,
   }) async {
-    await client.from('profiles').upsert({
-      'id': userId,
-      'role': role,
+    await client.from('profiles').update({
       'full_name': fullName,
       'first_name': firstName ?? (fullName.split(' ').isNotEmpty ? fullName.split(' ').first : ''),
       'last_name': lastName ?? (fullName.split(' ').length > 1 ? fullName.split(' ').sublist(1).join(' ') : ''),
-      'phone': phone,
-      'email': email,
+
       'gender': gender,
       'dob': dob,
       'age': age,
       'avatar_url': avatarUrl,
-      'updated_at': DateTime.now().toIso8601String(),
-    });
+    }).eq('id', userId).select('id').single();
   }
 
   // 2. Services & Categories
@@ -339,11 +335,170 @@ class SupabaseService {
         .order('created_at', ascending: false);
   }
 
-  Future<void> markNotificationAsRead(String notificationId) async {
+    Future<void> markNotificationAsRead(String notificationId) async {
     await client
         .from('notifications')
         .update({'is_read': true})
         .eq('id', notificationId);
+  }
+
+  // 11. Role-Safe Onboarding, Profile, Support & Payment Helpers
+  Future<void> updateCustomerAccount({
+    String? address,
+    double? lat,
+    double? lng,
+    String? emergencyContact,
+  }) async {
+    await client.rpc('update_customer_account', params: {
+      'p_address': address,
+      'p_lat': lat,
+      'p_lng': lng,
+      'p_emergency_contact': emergencyContact,
+    });
+  }
+
+  Future<void> submitProfessionalProfile({
+    required String bio,
+    required int experienceYears,
+    int travelRadiusKm = 15,
+    List<String> serviceIds = const [],
+    double? lat,
+    double? lng,
+    String? upiId,
+    bool submitForReview = true,
+  }) async {
+    await client.rpc('submit_professional_profile', params: {
+      'p_bio': bio,
+      'p_experience_years': experienceYears,
+      'p_travel_radius_km': travelRadiusKm,
+      'p_service_ids': serviceIds,
+      'p_lat': lat,
+      'p_lng': lng,
+      'p_upi_id': upiId,
+      'p_submit_for_review': submitForReview,
+    });
+  }
+
+  Future<void> cancelBooking({
+    required String bookingId,
+    required String reason,
+  }) async {
+    await client.rpc('cancel_booking', params: {
+      'p_booking_id': bookingId,
+      'p_reason': reason,
+    });
+  }
+
+  Future<void> setWorkerAvailability({
+    required bool online,
+    double? lat,
+    double? lng,
+  }) async {
+    await client.rpc('set_availability', params: {
+      'online': online,
+      'location_point':
+          lat != null && lng != null ? 'POINT($lng $lat)' : null,
+    });
+  }
+
+  Future<Map<String, dynamic>> createOnlinePaymentLink({
+    required String bookingId,
+  }) async {
+    final res = await client.functions.invoke('payment-handler', body: {
+      'action': 'create_online_payment_link',
+      'booking_id': bookingId,
+    });
+    return Map<String, dynamic>.from(res.data as Map);
+  }
+
+  Future<Map<String, dynamic>> settlePlatformDues() async {
+    final res = await client.functions.invoke('payment-handler', body: {
+      'action': 'settle_dues',
+    });
+    return Map<String, dynamic>.from(res.data as Map);
+  }
+
+  Future<List<Map<String, dynamic>>> getActiveBanners(String targetRole) async {
+    final res = await client
+        .from('banners')
+        .select()
+        .eq('is_active', true)
+        .inFilter('target_role', [targetRole, 'all'])
+        .order('display_order');
+    return List<Map<String, dynamic>>.from(res as List);
+  }
+
+  Future<List<Map<String, dynamic>>> getBookingQuotes(String bookingId) async {
+    final res = await client
+        .from('booking_quotes')
+        .select()
+        .eq('booking_id', bookingId)
+        .order('version', ascending: false);
+    return List<Map<String, dynamic>>.from(res as List);
+  }
+
+  Future<List<Map<String, dynamic>>> getSupportTickets(String userId) async {
+    final res = await client
+        .from('support_tickets')
+        .select()
+        .eq('raised_by', userId)
+        .order('created_at', ascending: false);
+    return List<Map<String, dynamic>>.from(res as List);
+  }
+
+  Future<void> createSupportTicket({
+    required String raisedBy,
+    required String category,
+    required String subject,
+    required String description,
+    String? bookingId,
+  }) async {
+    await client.from('support_tickets').insert({
+      'ticket_number': 'CC-${DateTime.now().microsecondsSinceEpoch}',
+      'raised_by': raisedBy,
+      'booking_id': bookingId,
+      'category': category,
+      'subject': subject,
+      'description': description,
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> getSupportMessages(String ticketId) async {
+    final res = await client
+        .from('support_messages')
+        .select()
+        .eq('ticket_id', ticketId)
+        .order('created_at', ascending: true);
+    return List<Map<String, dynamic>>.from(res as List);
+  }
+
+  Future<void> sendSupportMessage({
+    required String ticketId,
+    required String senderId,
+    required String senderRole,
+    required String messageText,
+  }) async {
+    await client.from('support_messages').insert({
+      'ticket_id': ticketId,
+      'sender_id': senderId,
+      'sender_role': senderRole,
+      'message_text': messageText,
+      'is_internal': false,
+    });
+  }
+
+  Future<Map<String, dynamic>?> getMaintenanceMode() async {
+    try {
+      final res = await client
+          .from('app_config')
+          .select('value')
+          .eq('key', 'maintenance_mode')
+          .maybeSingle();
+      if (res != null && res['value'] is Map) {
+        return Map<String, dynamic>.from(res['value'] as Map);
+      }
+    } catch (_) {}
+    return null;
   }
 }
 

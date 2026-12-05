@@ -18,9 +18,8 @@ class CloudinaryService {
     final cloudName = AppConstants.cloudinaryCloudName;
     final uploadPreset = AppConstants.cloudinaryUploadPreset;
 
-    if (cloudName == 't4b7frhl') {
-      // Mock fallback for offline/development testing
-      return 'https://res.cloudinary.com/demo/image/upload/sample.jpg';
+    if (cloudName.isEmpty || uploadPreset.isEmpty) {
+      throw StateError('Media storage unavailable');
     }
 
     final uri = Uri.parse('$_baseUrl/$cloudName/image/upload');
@@ -57,10 +56,6 @@ class CloudinaryService {
 
   /// Convenience helper for uploading KYC Aadhaar / PAN documents
   static Future<String> uploadKycDocument(Uint8List bytes, String filename) {
-    return uploadImageBytes(
-      bytes: bytes,
-      filename: filename,
-      folder: 'civilhand/kyc-documents',
-    );
+    throw UnsupportedError('Private identity document verification unavailable');
   }
 }

@@ -22,6 +22,10 @@ serve(async (req) => {
     if (!authHeader) throw new Error("Missing authorization header");
     const { data: { user }, error: authErr } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
     if (authErr || !user) throw new Error("Unauthorized");
+    const {data:account}=await supabase.from("profiles").select("role,is_active").eq("id",user.id).single();
+    if (!account?.is_active || !["customer"].includes(account.role)) return new Response("Forbidden",{status:403});
+    if (account.role==="worker" && (await supabase.rpc("worker_eligible",{p_id:user.id})).data!==true) return new Response("Worker restricted",{status:403});
+
 
     const body = await req.json();
     const {
@@ -33,6 +37,7 @@ serve(async (req) => {
       problem_description,
       problem_photos = [],
       scheduled_at,
+      is_asap = true,
       dispatch_mode = "auto", // 'auto' or 'manual'
       selected_labor_id = null,
     } = body;
@@ -44,8 +49,42 @@ serve(async (req) => {
       });
     }
 
+    // Server-authoritative maintenance & minimum advance booking validation
+    const { data: cfgRows } = await supabase
+      .from("app_config")
+      .select("key, value")
+      .in("key", ["min_advance_booking_minutes", "maintenance_mode"]);
+    const cfg = Object.fromEntries((cfgRows || []).map((r: any) => [r.key, r.value]));
+    if (cfg.maintenance_mode?.enabled === true) {
+      return new Response(
+        JSON.stringify({ error: cfg.maintenance_mode?.message || "Platform under scheduled maintenance" }),
+        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    let resolvedScheduledAt = new Date().toISOString();
+    if (!is_asap && scheduled_at) {
+      const requestedTime = new Date(scheduled_at).getTime();
+      const minMinutes = Number(cfg.min_advance_booking_minutes?.value ?? 30);
+      const minAllowedTime = Date.now() + minMinutes * 60 * 1000;
+      if (!Number.isFinite(requestedTime) || requestedTime < minAllowedTime) {
+        return new Response(
+          JSON.stringify({ error: `Scheduled bookings must be at least ${minMinutes} minutes in advance.` }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+      resolvedScheduledAt = new Date(requestedTime).toISOString();
+    }
+
+    const {data:item}=await supabase.from("services").select("id,service_categories!inner(is_active)").eq("id",service_id).eq("is_active",true).eq("service_categories.is_active",true).single();
+    if(!item) return new Response("Service unavailable",{status:409});
+    if(selected_labor_id){
+      const {data:nearby,error}=await supabase.rpc("find_nearby_eligible_pros",{p_latitude:latitude,p_longitude:longitude,p_service_id:service_id,p_max_distance_meters:20000,p_limit:15});
+      if(error || !nearby?.some((pro:any)=>pro.labor_id===selected_labor_id))return new Response("Worker unavailable",{status:409});
+    }
+
     // 1. Generate secure 4-digit start OTP
-    const rawOtp = Math.floor(1000 + Math.random() * 9000).toString();
+    const rawOtp = (1000 + crypto.getRandomValues(new Uint32Array(1))[0] % 9000).toString();
     // Compute SHA-256 hash using Web Crypto API (native standard library)
     const msgBuffer = new TextEncoder().encode(rawOtp);
     const hashBuffer = await crypto.subtle.digest("SHA-256", msgBuffer);
@@ -70,8 +109,9 @@ serve(async (req) => {
         problem_photos,
         start_otp_hash: otpHash,
         dispatch_mode,
+        is_asap: Boolean(is_asap),
         status: "REQUESTED",
-        scheduled_at: scheduled_at || new Date().toISOString(),
+        scheduled_at: resolvedScheduledAt,
         labor_id: selected_labor_id,
       })
       .select()

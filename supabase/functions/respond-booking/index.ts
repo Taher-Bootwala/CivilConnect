@@ -21,6 +21,10 @@ serve(async (req) => {
     if (!authHeader) throw new Error("Missing authorization");
     const { data: { user }, error: authErr } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
     if (authErr || !user) throw new Error("Unauthorized");
+    const {data:account}=await supabase.from("profiles").select("role,is_active").eq("id",user.id).single();
+    if (!account?.is_active || !["worker"].includes(account.role)) return new Response("Forbidden",{status:403});
+    if (account.role==="worker" && (await supabase.rpc("worker_eligible",{p_id:user.id})).data!==true) return new Response("Worker restricted",{status:403});
+
 
     const { booking_id, action, rejection_reason } = await req.json(); // action: 'accept' | 'reject'
 
@@ -52,6 +56,7 @@ serve(async (req) => {
 
     if (bErr || !booking) throw new Error("Booking not found");
 
+    if (booking.labor_id !== user.id || booking.status !== "REQUESTED") return new Response("Unavailable",{status:409});
     if (action === "accept") {
       if (booking.status !== "REQUESTED") {
         return new Response(JSON.stringify({ error: "Booking is no longer available" }), {
@@ -68,8 +73,8 @@ serve(async (req) => {
           status: "ACCEPTED",
           accepted_at: new Date().toISOString(),
         })
-        .eq("id", booking_id)
-        .eq("status", "REQUESTED"); // Atomic conditional update
+        .eq("id", booking_id).eq("labor_id",user.id)
+        .eq("status", "REQUESTED").select("id").single(); // Atomic conditional update
 
       if (updateErr) throw updateErr;
 
@@ -79,13 +84,14 @@ serve(async (req) => {
       });
     } else if (action === "reject") {
       // Worker rejected: release labor_id and search next fallback worker
-      await supabase
+      const {error:rejected}=await supabase
         .from("bookings")
         .update({
           labor_id: null,
           dispatched_at: null,
         })
-        .eq("id", booking_id);
+        .eq("id", booking_id).eq("labor_id",user.id).eq("status","REQUESTED").select("id").single();
+      if(rejected) throw rejected;
 
       return new Response(JSON.stringify({ success: true, status: "REJECTED_AND_REQUEUED" }), {
         status: 200,

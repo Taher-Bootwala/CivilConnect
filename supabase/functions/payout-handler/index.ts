@@ -21,6 +21,10 @@ serve(async (req) => {
     if (!authHeader) throw new Error("Missing authorization header");
     const { data: { user }, error: authErr } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
     if (authErr || !user) throw new Error("Unauthorized");
+    const {data:account}=await supabase.from("profiles").select("role,is_active").eq("id",user.id).single();
+    if (!account?.is_active || !["worker"].includes(account.role)) return new Response("Forbidden",{status:403});
+    if (account.role==="worker" && (await supabase.rpc("worker_eligible",{p_id:user.id})).data!==true) return new Response("Worker restricted",{status:403});
+
 
     const body = await req.json();
     const { action = "request_payout", amount_paise } = body;
@@ -72,91 +76,7 @@ serve(async (req) => {
     }
 
     if (action === "request_payout") {
-      if (!amount_paise || amount_paise <= 0) {
-        throw new Error("Invalid payout amount");
-      }
-      if (amount_paise > withdrawableBalancePaise) {
-        return new Response(
-          JSON.stringify({
-            error: `Requested amount (₹${amount_paise / 100}) exceeds withdrawable balance (₹${withdrawableBalancePaise / 100})`,
-          }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      if (!labor.bank_account_number && !labor.upi_id) {
-        throw new Error("Bank account or UPI ID required on file before requesting payouts");
-      }
-
-      const payoutRef = `PAYOUT-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
-
-      // 2. Insert payout record
-      const { data: payout, error: pErr } = await supabase
-        .from("labor_payouts")
-        .insert({
-          payout_ref: payoutRef,
-          labor_id: user.id,
-          amount_paise: amount_paise,
-          status: "processed", // In live production, updated via Razorpay Payout webhook
-          payout_method: labor.upi_id ? "upi" : "bank_transfer",
-          metadata: {
-            bank_ifsc: labor.bank_ifsc,
-            account_masked: labor.bank_account_number ? `****${labor.bank_account_number.slice(-4)}` : null,
-            upi_id: labor.upi_id,
-          },
-          processed_at: new Date().toISOString(),
-        })
-        .select()
-        .single();
-
-      if (pErr) throw pErr;
-
-      // 3. Post Double-Entry Journal Entry
-      // DR 2000 (Professional Earnings Payable) - Decreases liability
-      // CR 1000 (Razorpay Clearing / Bank Asset) - Decreases cash asset
-      const { data: acc1000 } = await supabase.from("ledger_accounts").select("id").eq("code", "1000").single();
-
-      const { data: tx } = await supabase
-        .from("ledger_transactions")
-        .insert({
-          transaction_ref: `TXN-${payoutRef}`,
-          transaction_type: "PROFESSIONAL_PAYOUT",
-          actor_id: user.id,
-          description: `Payout disbursement of ₹${amount_paise / 100} to ${labor.profile.full_name}`,
-          metadata: { payout_id: payout.id },
-        })
-        .select()
-        .single();
-
-      if (tx && acc1000) {
-        await supabase.from("ledger_entries").insert([
-          {
-            transaction_id: tx.id,
-            account_id: acc2000.id,
-            labor_id: user.id,
-            debit_paise: amount_paise,
-            credit_paise: 0,
-          },
-          {
-            transaction_id: tx.id,
-            account_id: acc1000.id,
-            labor_id: user.id,
-            debit_paise: 0,
-            credit_paise: amount_paise,
-          },
-        ]);
-      }
-
-      return new Response(
-        JSON.stringify({
-          success: true,
-          payout_ref: payoutRef,
-          amount_paise: amount_paise,
-          status: "processed",
-          remaining_withdrawable_paise: withdrawableBalancePaise - amount_paise,
-        }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return new Response(JSON.stringify({error:"Payout provider unavailable"}),{status:503,headers:corsHeaders});
     }
 
     return new Response(JSON.stringify({ error: "Unknown action" }), {

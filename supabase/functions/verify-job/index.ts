@@ -21,6 +21,10 @@ serve(async (req) => {
     if (!authHeader) throw new Error("Missing authorization");
     const { data: { user }, error: authErr } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
     if (authErr || !user) throw new Error("Unauthorized");
+    const {data:account}=await supabase.from("profiles").select("role,is_active").eq("id",user.id).single();
+    if (!account?.is_active || !["worker"].includes(account.role)) return new Response("Forbidden",{status:403});
+    if (account.role==="worker" && (await supabase.rpc("worker_eligible",{p_id:user.id})).data!==true) return new Response("Worker restricted",{status:403});
+
 
     const { booking_id, action, latitude, longitude, otp } = await req.json();
 
@@ -37,10 +41,11 @@ serve(async (req) => {
 
     if (action === "on_the_way") {
       if (booking.status !== "ACCEPTED") throw new Error("Booking must be ACCEPTED to mark ON_THE_WAY");
-      await supabase
+      const {error:transitionError}=await supabase
         .from("bookings")
         .update({ status: "ON_THE_WAY", on_the_way_at: now })
-        .eq("id", booking_id);
+        .eq("id", booking_id).eq("status",booking.status).eq("labor_id",user.id).select("id").single();
+      if(transitionError) throw transitionError;
 
       return new Response(JSON.stringify({ success: true, status: "ON_THE_WAY" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -52,10 +57,11 @@ serve(async (req) => {
         throw new Error("Invalid state transition for arrival");
       }
 
-      await supabase
+      const {error:transitionError}=await supabase
         .from("bookings")
         .update({ status: "ARRIVED", arrived_at: now })
-        .eq("id", booking_id);
+        .eq("id", booking_id).eq("status",booking.status).eq("labor_id",user.id).select("id").single();
+      if(transitionError) throw transitionError;
 
       return new Response(JSON.stringify({ success: true, status: "ARRIVED" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -79,10 +85,11 @@ serve(async (req) => {
         });
       }
 
-      await supabase
+      const {error:transitionError}=await supabase
         .from("bookings")
         .update({ status: "IN_PROGRESS", work_started_at: now })
-        .eq("id", booking_id);
+        .eq("id", booking_id).eq("status",booking.status).eq("labor_id",user.id).select("id").single();
+      if(transitionError) throw transitionError;
 
       return new Response(JSON.stringify({ success: true, status: "IN_PROGRESS" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -91,10 +98,11 @@ serve(async (req) => {
 
     if (action === "complete_work") {
       if (booking.status !== "IN_PROGRESS") throw new Error("Work must be IN_PROGRESS to complete");
-      await supabase
+      const {error:transitionError}=await supabase
         .from("bookings")
         .update({ status: "WORK_DONE", work_completed_at: now })
-        .eq("id", booking_id);
+        .eq("id", booking_id).eq("status",booking.status).eq("labor_id",user.id).select("id").single();
+      if(transitionError) throw transitionError;
 
       return new Response(JSON.stringify({ success: true, status: "WORK_DONE" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
