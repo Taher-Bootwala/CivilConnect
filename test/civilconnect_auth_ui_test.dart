@@ -166,7 +166,7 @@ void main() {
     // Switch back to Customer in Create Account -> Step 1 shows Personal & Google Quick Fill
     await tester.tap(find.text('Customer'));
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('STEP 1 OF 3'), findsOneWidget);
+    expect(find.text('STEP 1 OF 4'), findsOneWidget);
     expect(find.text('Quick Fill with Google'), findsOneWidget);
     expect(find.text('First Name'), findsOneWidget);
     expect(find.text('Last Name'), findsOneWidget);
@@ -179,7 +179,7 @@ void main() {
   });
 
   testWidgets(
-      'Customer Create Account 3-step progressive flow supports Next, Back, and preserves data',
+      'Customer Create Account 4-step progressive flow supports Next, Back, Location, and preserves data',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -196,7 +196,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     // Step 1: Enter First Name, Last Name, Gender, DOB & Age
-    expect(find.text('STEP 1 OF 3'), findsOneWidget);
+    expect(find.text('STEP 1 OF 4'), findsOneWidget);
     await tester.enterText(find.byType(TextField).at(0), 'Amit');
     await tester.enterText(find.byType(TextField).at(1), 'Shah');
 
@@ -216,7 +216,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Step 2: Phone & Email + Verification controls + Back button
-    expect(find.text('STEP 2 OF 3'), findsOneWidget);
+    expect(find.text('STEP 2 OF 4'), findsOneWidget);
     expect(find.text('Mobile Number'), findsOneWidget);
     expect(find.text('Verify OTP'), findsOneWidget);
     expect(find.text('Email Address'), findsOneWidget);
@@ -232,7 +232,7 @@ void main() {
     await tester.pump();
     await tester.tap(backBtn);
     await tester.pumpAndSettle();
-    expect(find.text('STEP 1 OF 3'), findsOneWidget);
+    expect(find.text('STEP 1 OF 4'), findsOneWidget);
     expect(find.text('Amit'), findsOneWidget);
 
     // Go forward again to Step 2 -> data preserved -> go to Step 3
@@ -249,12 +249,36 @@ void main() {
     await tester.tap(nextStep2);
     await tester.pumpAndSettle();
 
-    // Step 3: Password & Confirm Password + Back + Create Account & Get Started
-    expect(find.text('STEP 3 OF 3'), findsOneWidget);
+    // Step 3: Password & Confirm Password + Back + Next: Choose Location
+    expect(find.text('STEP 3 OF 4'), findsOneWidget);
     expect(find.text('Account Password'), findsOneWidget);
     expect(find.text('Confirm Password'), findsOneWidget);
     expect(find.text('Back'), findsOneWidget);
+    expect(find.text('Next: Choose Location'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).at(0), 'secret123');
+    await tester.enterText(find.byType(TextField).at(1), 'secret123');
+
+    final nextStep3 = find.text('Next: Choose Location');
+    await tester.ensureVisible(nextStep3);
+    await tester.pump();
+    await tester.tap(nextStep3);
+    await tester.pumpAndSettle();
+
+    // Step 4: Choose Location + GPS button + Back + Create Account & Get Started
+    expect(find.text('STEP 4 OF 4'), findsOneWidget);
+    expect(find.text('Choose Location'), findsNWidgets(2)); // Step bar + field label
+    expect(find.text('Use Current GPS Location'), findsOneWidget);
+    expect(find.text('Back'), findsOneWidget);
     expect(find.text('Create Account & Get Started'), findsOneWidget);
+
+    // Back from Step 4 returns to Step 3 with password preserved
+    final backFromStep4 = find.text('Back');
+    await tester.ensureVisible(backFromStep4);
+    await tester.pump();
+    await tester.tap(backFromStep4);
+    await tester.pumpAndSettle();
+    expect(find.text('STEP 3 OF 4'), findsOneWidget);
   });
 
   testWidgets(
@@ -373,7 +397,7 @@ void main() {
     await tester.tap(nextStep2);
     await tester.pumpAndSettle();
 
-    expect(find.text('STEP 2 OF 3'), findsOneWidget);
+    expect(find.text('STEP 2 OF 4'), findsOneWidget);
     expect(find.text('Account already exists'), findsOneWidget);
     expect(find.text('Go to Sign In'), findsOneWidget);
   });

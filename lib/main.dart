@@ -102,6 +102,9 @@ class _CivilHandAppState extends State<CivilHandApp> {
       'user_gender',
       'user_dob',
       'user_age',
+      'user_location',
+      'user_latitude',
+      'user_longitude',
       'kyc_status',
       'user_skills',
     ]) {

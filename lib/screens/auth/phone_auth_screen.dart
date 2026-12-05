@@ -2,14 +2,17 @@
 // Preserves Google Account selection, DOB with auto-age, First/Last Name, Gender, Mobile, Password & MSG91 OTP
 
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
 import '../../core/theme.dart';
 import '../../providers/app_providers.dart';
+import '../../services/location_service.dart';
 import '../../services/msg91_service.dart';
 import '../../services/google_auth_service.dart';
 import '../../services/supabase_service.dart';
@@ -53,10 +56,14 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
   final _ageController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
+  final _locationController = TextEditingController();
   final _signUpPhoneOtpController = TextEditingController();
 
   DateTime? _selectedDob;
   String _selectedGender = 'Male';
+  double? _selectedLatitude;
+  double? _selectedLongitude;
+  bool _isFetchingLocation = false;
   bool _isGoogleConnected = false;
   String? _googleAvatarUrl;
   String? _googleVerifiedEmail;
@@ -140,6 +147,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     _ageController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
+    _locationController.dispose();
     _signUpPhoneOtpController.dispose();
     super.dispose();
   }
@@ -398,6 +406,103 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     });
   }
 
+  void _proceedToSignUpStep4() {
+    final pass = _passwordController.text;
+    final confirm = _confirmPasswordController.text;
+
+    if (pass.length < 6) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Password must be at least 6 characters')),
+      );
+      return;
+    }
+    if (pass != confirm) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: CivilConnectColors.error,
+          content: Text('Passwords do not match'),
+        ),
+      );
+      return;
+    }
+    setState(() => _signUpStep = 4);
+  }
+
+  Future<void> _useCurrentGpsLocation() async {
+    if (_isFetchingLocation) return;
+    setState(() => _isFetchingLocation = true);
+
+    try {
+      final pos = await LocationService.getCurrentPosition();
+      if (pos == null) {
+        if (mounted) {
+          setState(() => _isFetchingLocation = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              backgroundColor: CivilConnectColors.error,
+              content: Text(
+                'Could not fetch GPS location. Please enable GPS or type your area manually.',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+
+      _selectedLatitude = pos.latitude;
+      _selectedLongitude = pos.longitude;
+      String resolvedLocation =
+          '${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)}';
+
+      // Attempt lightweight reverse-geocoding for readable area/city name
+      try {
+        final uri = Uri.parse(
+          'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${pos.latitude}&lon=${pos.longitude}',
+        );
+        final res = await http
+            .get(uri, headers: {'User-Agent': 'CivilConnectApp/1.0'})
+            .timeout(const Duration(seconds: 3));
+        if (res.statusCode == 200) {
+          final data = jsonDecode(res.body) as Map<String, dynamic>;
+          final addr = data['address'] as Map<String, dynamic>?;
+          if (addr != null) {
+            final area = addr['suburb'] ??
+                addr['neighbourhood'] ??
+                addr['city_district'] ??
+                addr['town'] ??
+                addr['village'];
+            final city = addr['city'] ?? addr['state_district'] ?? addr['state'];
+            final parts = [area, city]
+                .where((p) => p != null && p.toString().trim().isNotEmpty)
+                .map((p) => p.toString().trim())
+                .toList();
+            if (parts.isNotEmpty) {
+              resolvedLocation = parts.join(', ');
+            }
+          }
+        }
+      } catch (_) {
+        // Offline fallback keeps coordinate string cleanly
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _locationController.text = resolvedLocation;
+        _isFetchingLocation = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: CivilConnectColors.success,
+          content: Text('Location detected: $resolvedLocation ✓'),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isFetchingLocation = false);
+      }
+    }
+  }
+
   void _sendSignUpPhoneOtp() async {
     if (_isVerifyingSignUpPhone) return;
     final phone = _phoneController.text.trim();
@@ -496,6 +601,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     final ageStr = _ageController.text.trim();
     final pass = _passwordController.text;
     final confirm = _confirmPasswordController.text;
+    final location = _locationController.text.trim();
 
     if (firstName.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -555,6 +661,12 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       );
       return;
     }
+    if (location.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please choose or enter your location')),
+      );
+      return;
+    }
 
     setState(() => _isLoading = true);
     final fullName = '$firstName $lastName'.trim();
@@ -572,6 +684,11 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       await prefs.setString('user_gender', _selectedGender);
       await prefs.setString('user_dob', dob);
       await prefs.setInt('user_age', age);
+      await prefs.setString('user_location', location);
+      if (_selectedLatitude != null && _selectedLongitude != null) {
+        await prefs.setDouble('user_latitude', _selectedLatitude!);
+        await prefs.setDouble('user_longitude', _selectedLongitude!);
+      }
 
       await GoogleAuthService.saveLinkedAccountLocally(
         email: email,
@@ -813,8 +930,10 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         return 'Let\'s get\nstarted.';
       case 2:
         return 'Stay\nconnected.';
-      default:
+      case 3:
         return 'Secure your\naccount.';
+      default:
+        return 'Choose your\nlocation.';
     }
   }
 
@@ -831,8 +950,10 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         return 'Tell us about yourself or quick-fill with Google.';
       case 2:
         return 'Add and verify your mobile number and email address.';
+      case 3:
+        return 'Set a strong password to protect your account.';
       default:
-        return 'You\'re almost there — set a strong password.';
+        return 'You\'re almost there — pick your service location.';
     }
   }
 
@@ -842,8 +963,10 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         return 'Personal & Google';
       case 2:
         return 'Contact & Verification';
-      default:
+      case 3:
         return 'Account Security';
+      default:
+        return 'Choose Location';
     }
   }
 
@@ -899,7 +1022,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                   if (_isSignUp && _selectedRole == 'customer') ...[
                     CivilConnectStepProgressBar(
                       currentStep: _signUpStep,
-                      totalSteps: 3,
+                      totalSteps: 4,
                       stepTitle: _signUpStepTitle(),
                     ),
                     const SizedBox(height: 20),
@@ -1056,8 +1179,10 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         return _buildCustomerStep1Personal();
       case 2:
         return _buildCustomerStep2ContactVerification();
-      default:
+      case 3:
         return _buildCustomerStep3Password();
+      default:
+        return _buildCustomerStep4Location();
     }
   }
 
@@ -1545,6 +1670,135 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                 foregroundColor: CivilConnectColors.carbonBlack,
                 borderColor: CivilConnectColors.carbonBlack,
                 onPressed: () => setState(() => _signUpStep = 2),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 3,
+              child: CivilConnectPrimaryButton(
+                label: 'Next: Choose Location',
+                showArrow: true,
+                onPressed: _proceedToSignUpStep4,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // --- STEP 4: Choose Location + Back Button & Create Account ---
+  Widget _buildCustomerStep4Location() {
+    const popularAreas = [
+      'Navrangpura, Ahmedabad',
+      'Satellite, Ahmedabad',
+      'Bopal, Ahmedabad',
+      'SG Highway, Ahmedabad',
+      'Maninagar, Ahmedabad',
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        CivilConnectTextField(
+          controller: _locationController,
+          label: 'Choose Location',
+          hintText: 'Enter area, street or city',
+          prefixIcon: Icons.location_on_outlined,
+          textCapitalization: TextCapitalization.words,
+          textInputAction: TextInputAction.done,
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 14),
+
+        CivilConnectSecondaryButton(
+          label: 'Use Current GPS Location',
+          leadingIcon: Icons.my_location_rounded,
+          isLoading: _isFetchingLocation,
+          backgroundColor: CivilConnectColors.warmWhite,
+          foregroundColor: CivilConnectColors.carbonBlack,
+          borderColor: CivilConnectColors.carbonBlack,
+          onPressed: _useCurrentGpsLocation,
+        ),
+        const SizedBox(height: 20),
+
+        Text(
+          'Quick Select Area',
+          style: CivilConnectTypography.formLabel(),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: popularAreas.map((area) {
+            final isSelected =
+                _locationController.text.trim().toLowerCase() ==
+                    area.toLowerCase();
+            return CivilConnectAnimatedPressable(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() => _locationController.text = area);
+              },
+              child: AnimatedContainer(
+                duration: CivilConnectMotion.effectiveDuration(
+                  context,
+                  CivilConnectDurations.roleSelection,
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? CivilConnectColors.signatureYellow
+                      : CivilConnectColors.pureWhite,
+                  borderRadius:
+                      BorderRadius.circular(CivilConnectRadius.chip),
+                  border: Border.all(
+                    color: isSelected
+                        ? CivilConnectColors.carbonBlack
+                        : CivilConnectColors.borderColor,
+                    width: isSelected ? 1.6 : 1.1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isSelected
+                          ? Icons.check_circle_rounded
+                          : Icons.place_outlined,
+                      size: 15,
+                      color: CivilConnectColors.carbonBlack,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      area,
+                      style: CivilConnectTypography.supporting(
+                        color: CivilConnectColors.carbonBlack,
+                        weight:
+                            isSelected ? FontWeight.w700 : FontWeight.w600,
+                        size: 12.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 28),
+
+        Row(
+          children: [
+            Expanded(
+              flex: 2,
+              child: CivilConnectSecondaryButton(
+                label: 'Back',
+                backgroundColor: CivilConnectColors.warmWhite,
+                foregroundColor: CivilConnectColors.carbonBlack,
+                borderColor: CivilConnectColors.carbonBlack,
+                onPressed: () => setState(() => _signUpStep = 3),
               ),
             ),
             const SizedBox(width: 12),
