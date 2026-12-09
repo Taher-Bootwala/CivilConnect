@@ -123,5 +123,49 @@ void main() {
       expect(find.text('Update & Resubmit Application'), findsNothing);
       expect(find.text('Sign out'), findsOneWidget);
     });
+
+    testWidgets('Tapping Sign out shows confirmation warning before calling onSignOut',
+        (tester) async {
+      var signedOut = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ApplicationStatusScreen(
+            profile: const {
+              'id': 'w3',
+              'role': 'worker',
+              'is_active': true,
+              'application_status': 'pending_review',
+              'kyc_status': 'submitted',
+            },
+            restrictionMessage: 'Application pending_review',
+            onRefresh: () {},
+            onSignOut: () async {
+              signedOut = true;
+            },
+          ),
+        ),
+      );
+
+      final signOutBtn = find.text('Sign out');
+      await tester.ensureVisible(signOutBtn);
+      await tester.tap(signOutBtn);
+      await tester.pumpAndSettle();
+
+      // Warning dialog shown; not signed out yet
+      expect(find.text('Are you sure you want to sign out?'), findsOneWidget);
+      expect(signedOut, isFalse);
+
+      // Cancel keeps user signed in
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(signedOut, isFalse);
+
+      // Re-open and confirm Sign out inside dialog
+      await tester.tap(signOutBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign out').last);
+      await tester.pumpAndSettle();
+      expect(signedOut, isTrue);
+    });
   });
 }

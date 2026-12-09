@@ -9,6 +9,7 @@ import '../../services/location_service.dart';
 import '../../services/supabase_service.dart';
 import '../../widgets/civilconnect/civilconnect_buttons.dart';
 import '../../widgets/civilconnect/notifications_dialog.dart';
+import '../../widgets/civilconnect/sign_out_confirmation_dialog.dart';
 import '../../widgets/swipe_slider.dart';
 import '../chat/chat_screen.dart';
 
@@ -656,8 +657,10 @@ class _WorkerShellState extends State<WorkerShell> {
         CivilConnectSecondaryButton(
           label: 'Sign out',
           leadingIcon: Icons.logout_rounded,
-          onPressed: () {
-            widget.onSignOut();
+          onPressed: () async {
+            if (await showSignOutConfirmationDialog(context)) {
+              await widget.onSignOut();
+            }
           },
         ),
       ],

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:civilhand/core/constants.dart';
 import 'package:civilhand/core/theme.dart';
+import 'package:civilhand/widgets/civilconnect/sign_out_confirmation_dialog.dart';
 import 'administrators.dart';
 import 'catalogue.dart';
 import 'lib/admin_guard.dart';
@@ -347,10 +348,16 @@ class _ConsoleState extends State<Console> {
                     TextButton(
                       onPressed: busy
                           ? null
-                          : () => run(() async {
+                          : () async {
+                              if (!await showSignOutConfirmationDialog(
+                                  context)) {
+                                return;
+                              }
+                              await run(() async {
                                 await db.auth.signOut();
                                 await refresh();
-                              }),
+                              });
+                            },
                       child: const Text('Sign out'),
                     ),
                   ],
@@ -535,10 +542,15 @@ class _ConsoleState extends State<Console> {
           TextButton.icon(
             onPressed: busy
                 ? null
-                : () => run(() async {
+                : () async {
+                    if (!await showSignOutConfirmationDialog(context)) {
+                      return;
+                    }
+                    await run(() async {
                       await db.auth.signOut();
                       await refresh();
-                    }),
+                    });
+                  },
             icon: const Icon(Icons.logout_rounded, size: 18),
             label: const Text('Sign out'),
           ),

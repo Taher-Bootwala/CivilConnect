@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/civilconnect_tokens.dart';
 import '../../widgets/civilconnect/civilconnect_buttons.dart';
+import '../../widgets/civilconnect/sign_out_confirmation_dialog.dart';
 
 class ApplicationStatusScreen extends StatefulWidget {
   final Map<String, dynamic>? profile;
@@ -253,7 +254,11 @@ class _ApplicationStatusScreenState extends State<ApplicationStatusScreen> {
                     const SizedBox(height: 10),
                     Center(
                       child: TextButton(
-                        onPressed: widget.onSignOut,
+                        onPressed: () async {
+                          if (await showSignOutConfirmationDialog(context)) {
+                            await widget.onSignOut();
+                          }
+                        },
                         child: Text(
                           'Sign out',
                           style: CivilConnectTypography.body(
