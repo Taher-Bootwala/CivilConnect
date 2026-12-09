@@ -1,6 +1,7 @@
 // CivilHand Location Guard
 // Checks device GPS availability on startup and app resume for customers and laborers
 
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import '../services/location_service.dart';
@@ -20,16 +21,18 @@ class _LocationGuardWrapperState extends State<LocationGuardWrapper>
   bool _isChecking = true;
   bool _isLocationServiceEnabled = true;
   bool _hasPermission = true;
+  Timer? _guardTimeout;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _verifyLocationState();
+    _verifyLocationState(notifyStart: false);
   }
 
   @override
   void dispose() {
+    _guardTimeout?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -42,15 +45,29 @@ class _LocationGuardWrapperState extends State<LocationGuardWrapper>
     }
   }
 
-  Future<void> _verifyLocationState() async {
-    setState(() => _isChecking = true);
-
-    final serviceEnabled = await LocationService.isLocationServiceEnabled();
-    LocationPermission permission = await LocationService.checkPermission();
-
-    if (permission == LocationPermission.denied) {
-      permission = await LocationService.requestPermission();
+  Future<void> _verifyLocationState({bool notifyStart = true}) async {
+    if (notifyStart && mounted) {
+      setState(() => _isChecking = true);
     }
+
+    _guardTimeout?.cancel();
+    _guardTimeout = Timer(const Duration(seconds: 5), () {
+      if (mounted && _isChecking) {
+        setState(() => _isChecking = false);
+      }
+    });
+
+    bool serviceEnabled = true;
+    LocationPermission permission = LocationPermission.always;
+    try {
+      serviceEnabled = await LocationService.isLocationServiceEnabled();
+      permission = await LocationService.checkPermission();
+
+      if (permission == LocationPermission.denied) {
+        permission = await LocationService.requestPermission();
+      }
+    } catch (_) {}
+    _guardTimeout?.cancel();
 
     final hasPerm = permission == LocationPermission.always ||
         permission == LocationPermission.whileInUse;

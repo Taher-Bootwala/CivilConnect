@@ -2,6 +2,7 @@
 // Design Language: Bold Editorial Minimalism with Industrial Pop
 
 import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -74,7 +75,9 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 
   late final PageController _pageController;
   late final AnimationController _autoAdvanceController;
+  final GlobalKey _carouselPageViewKey = GlobalKey();
   final ValueNotifier<int> _currentPageNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<double> _pagePositionNotifier = ValueNotifier<double>(0.0);
 
   bool _isUserInteracting = false;
   bool _isAppInForeground = true;
@@ -86,12 +89,23 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _pageController = PageController(viewportFraction: 1.0);
+    _pageController.addListener(_syncScrollPosition);
     _autoAdvanceController = AnimationController(
       vsync: this,
       duration: CivilConnectDurations.bannerAutoAdvance,
     );
     _autoAdvanceController.addStatusListener(_handleProgressStatus);
     _autoAdvanceController.forward(from: 0.0);
+  }
+
+  void _syncScrollPosition() {
+    if (_pageController.positions.length != 1) return;
+    final pos = _pageController.positions.first;
+    if (!pos.haveDimensions) return;
+    final page = _pageController.page;
+    if (page != null && _pagePositionNotifier.value != page) {
+      _pagePositionNotifier.value = page;
+    }
   }
 
   @override
@@ -118,7 +132,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     }
 
     final nextPage = (_currentPageNotifier.value + 1) % _banners.length;
-    if (_pageController.hasClients) {
+    if (_pageController.positions.length == 1) {
       final duration = CivilConnectMotion.effectiveDuration(
         context,
         CivilConnectDurations.bannerTransition,
@@ -147,6 +161,9 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 
   void _onPageChanged(int index) {
     _currentPageNotifier.value = index;
+    if (_pageController.positions.length != 1) {
+      _pagePositionNotifier.value = index.toDouble();
+    }
     if (!_isAutoAdvancing) {
       _autoAdvanceController.forward(from: 0.0);
       if (_isUserInteracting || !_isAppInForeground) {
@@ -156,7 +173,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   }
 
   void _jumpToPage(int index) {
-    if (!_pageController.hasClients) return;
+    if (_pageController.positions.length != 1) return;
     final duration = CivilConnectMotion.effectiveDuration(
       context,
       CivilConnectDurations.bannerTransition,
@@ -221,8 +238,10 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     WidgetsBinding.instance.removeObserver(this);
     _autoAdvanceController.removeStatusListener(_handleProgressStatus);
     _autoAdvanceController.dispose();
+    _pageController.removeListener(_syncScrollPosition);
     _pageController.dispose();
     _currentPageNotifier.dispose();
+    _pagePositionNotifier.dispose();
     super.dispose();
   }
 
@@ -242,8 +261,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
             Positioned.fill(
               child: _FullScreenBlurredBannerBackground(
                 banners: _banners,
-                pageController: _pageController,
-                currentPageNotifier: _currentPageNotifier,
+                pageListenable: _pagePositionNotifier,
               ),
             ),
 
@@ -355,6 +373,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       onPointerUp: (_) => _resumeAfterInteraction(),
       onPointerCancel: (_) => _resumeAfterInteraction(),
       child: PageView.builder(
+        key: _carouselPageViewKey,
         controller: _pageController,
         itemCount: _banners.length,
         allowImplicitScrolling: true,
@@ -364,14 +383,9 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         ),
         itemBuilder: (context, index) {
           return RepaintBoundary(
-            child: AnimatedBuilder(
-              animation: _pageController,
-              builder: (context, _) {
-                double page = _currentPageNotifier.value.toDouble();
-                if (_pageController.hasClients &&
-                    _pageController.position.haveDimensions) {
-                  page = _pageController.page ?? page;
-                }
+            child: ValueListenableBuilder<double>(
+              valueListenable: _pagePositionNotifier,
+              builder: (context, page, _) {
                 final offset = page - index;
                 return CivilConnectOnboardingBanner(
                   data: _banners[index],
@@ -394,25 +408,18 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 /// Full-screen blurred banner background with GPU-cached layers for 120 Hz transitions
 class _FullScreenBlurredBannerBackground extends StatelessWidget {
   final List<OnboardingBannerData> banners;
-  final PageController pageController;
-  final ValueNotifier<int> currentPageNotifier;
+  final ValueListenable<double> pageListenable;
 
   const _FullScreenBlurredBannerBackground({
     required this.banners,
-    required this.pageController,
-    required this.currentPageNotifier,
+    required this.pageListenable,
   });
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: pageController,
-      builder: (context, _) {
-        double page = currentPageNotifier.value.toDouble();
-        if (pageController.hasClients &&
-            pageController.position.haveDimensions) {
-          page = pageController.page ?? page;
-        }
+    return ValueListenableBuilder<double>(
+      valueListenable: pageListenable,
+      builder: (context, page, _) {
         final double clampedPage = page.clamp(0.0, (banners.length - 1).toDouble());
         final int leftIndex = clampedPage.floor();
         final int rightIndex = clampedPage.ceil();

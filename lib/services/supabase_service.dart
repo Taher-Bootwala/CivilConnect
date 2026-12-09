@@ -62,10 +62,13 @@ class SupabaseService {
     );
   }
 
-  // Update Auth Password (for users signing up via Google but setting an app password)
-  Future<UserResponse> updatePassword(String newPassword) async {
+  // Update Auth Password (and optionally bind verified email)
+  Future<UserResponse> updatePassword(String newPassword, {String? email}) async {
     return await client.auth.updateUser(
-      UserAttributes(password: newPassword),
+      UserAttributes(
+        password: newPassword,
+        email: email != null && email.contains('@') ? email.trim() : null,
+      ),
     );
   }
 
@@ -83,16 +86,80 @@ class SupabaseService {
     int? age,
     String? avatarUrl,
   }) async {
-    await client.from('profiles').update({
-      'full_name': fullName,
-      'first_name': firstName ?? (fullName.split(' ').isNotEmpty ? fullName.split(' ').first : ''),
-      'last_name': lastName ?? (fullName.split(' ').length > 1 ? fullName.split(' ').sublist(1).join(' ') : ''),
+    final cleanRole = role == 'professional' ? 'worker' : role;
+    final cleanEmail = email != null && email.trim().contains('@')
+        ? email.trim().toLowerCase()
+        : null;
+    final fName = firstName ??
+        (fullName.split(' ').isNotEmpty ? fullName.split(' ').first : '');
+    final lName = lastName ??
+        (fullName.split(' ').length > 1
+            ? fullName.split(' ').sublist(1).join(' ')
+            : '');
 
-      'gender': gender,
-      'dob': dob,
-      'age': age,
-      'avatar_url': avatarUrl,
-    }).eq('id', userId).select('id').single();
+    final existing = await client
+        .from('profiles')
+        .select('id')
+        .eq('id', userId)
+        .maybeSingle();
+
+    if (existing == null) {
+      // Fallback insert if DB auth trigger has not been applied yet
+      try {
+        await client.from('profiles').insert({
+          'id': userId,
+          'role': cleanRole,
+          'full_name': fullName,
+          'phone': phone,
+          if (cleanEmail != null) 'email': cleanEmail,
+          if (avatarUrl != null) 'avatar_url': avatarUrl,
+        });
+      } catch (_) {
+        // Handle pre-rename enum ('professional') if migration 202612060001 not yet applied
+        await client.from('profiles').insert({
+          'id': userId,
+          'role': cleanRole == 'worker' ? 'professional' : cleanRole,
+          'full_name': fullName,
+          'phone': phone,
+          if (cleanEmail != null) 'email': cleanEmail,
+          if (avatarUrl != null) 'avatar_url': avatarUrl,
+        });
+      }
+    }
+
+    try {
+      await client
+          .from('profiles')
+          .update({
+            'full_name': fullName,
+            'first_name': fName,
+            'last_name': lName,
+            'gender': gender,
+            'dob': dob,
+            'age': age,
+            if (avatarUrl != null) 'avatar_url': avatarUrl,
+          })
+          .eq('id', userId);
+    } catch (_) {
+      // Graceful fallback when 20261103 columns (first_name/gender/dob/age) are not migrated yet
+      await client
+          .from('profiles')
+          .update({
+            'full_name': fullName,
+            if (avatarUrl != null) 'avatar_url': avatarUrl,
+          })
+          .eq('id', userId);
+    }
+
+    if (cleanRole == 'customer') {
+      try {
+        await client.from('customer_profiles').upsert({'id': userId});
+      } catch (_) {}
+    } else if (cleanRole == 'worker') {
+      try {
+        await client.from('labor_profiles').upsert({'id': userId});
+      } catch (_) {}
+    }
   }
 
   // 2. Services & Categories
@@ -349,12 +416,26 @@ class SupabaseService {
     double? lng,
     String? emergencyContact,
   }) async {
-    await client.rpc('update_customer_account', params: {
-      'p_address': address,
-      'p_lat': lat,
-      'p_lng': lng,
-      'p_emergency_contact': emergencyContact,
-    });
+    try {
+      await client.rpc('update_customer_account', params: {
+        'p_address': address,
+        'p_lat': lat,
+        'p_lng': lng,
+        'p_emergency_contact': emergencyContact,
+      });
+    } catch (_) {
+      final uid = currentUser?.id;
+      if (uid != null) {
+        await client.from('customer_profiles').upsert({
+          'id': uid,
+          if (address != null && address.trim().isNotEmpty) 'default_address': address.trim(),
+          if (lat != null) 'default_latitude': lat,
+          if (lng != null) 'default_longitude': lng,
+          if (emergencyContact != null && emergencyContact.trim().isNotEmpty)
+            'emergency_contact': emergencyContact.trim(),
+        });
+      }
+    }
   }
 
   Future<void> submitProfessionalProfile({

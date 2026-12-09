@@ -924,6 +924,31 @@ BEGIN
 END;
 $$;
 
+-- Privacy-safe pre-login email check for mobile Google & password Sign-In (exposes no PII or admin identities)
+CREATE OR REPLACE FUNCTION public.lookup_login_email(p_email TEXT)
+RETURNS JSONB
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT COALESCE(
+    (
+      SELECT jsonb_build_object(
+        'exists', TRUE,
+        'role', CASE WHEN p.role::text IN ('customer', 'worker') THEN p.role::text ELSE 'restricted' END,
+        'is_active', p.is_active
+      )
+      FROM public.profiles p
+      WHERE LOWER(p.email) = LOWER(TRIM(p_email))
+      LIMIT 1
+    ),
+    jsonb_build_object('exists', FALSE)
+  );
+$$;
+
+GRANT EXECUTE ON FUNCTION public.lookup_login_email(TEXT) TO anon, authenticated;
+
 GRANT EXECUTE ON FUNCTION
   public.get_my_permissions(),
   public.update_customer_account(TEXT, DOUBLE PRECISION, DOUBLE PRECISION, TEXT),

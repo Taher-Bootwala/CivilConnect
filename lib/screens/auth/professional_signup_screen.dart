@@ -186,16 +186,82 @@ class _ProfessionalSignupScreenState
       return;
     }
 
+    final formattedPhone = phone.startsWith('+91') ? phone : '+91$phone';
     try {
-      await Msg91Service.sendOtp(phone);
-      if (mounted) setState(() => _isPhoneOtpSent=true);
-    } catch (_) {if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Could not send mobile verification code.')));}
+      final sendResult = await Msg91Service.sendOtp(
+        formattedPhone,
+        allowDevFallback: true,
+      );
+      if (!mounted) return;
+      setState(() => _isPhoneOtpSent = true);
+      final isDevMode = sendResult['dev_mode'] == true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: CivilConnectColors.success,
+          content: Text(
+            isDevMode
+                ? 'Dev OTP generated for $formattedPhone. Enter 123456 to verify.'
+                : 'OTP sent to $formattedPhone!',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not send mobile verification code.'),
+          ),
+        );
+      }
+    }
   }
   void _verifyPhoneOtp() async {
+    final otp = _phoneOtpController.text.trim();
+    if (otp.length != 6) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: CivilConnectColors.error,
+          content: Text('Please enter the 6-digit Mobile OTP.'),
+        ),
+      );
+      return;
+    }
     try {
-      final verified=await Msg91Service.verifyOtp(rawPhone:_phoneController.text,otp:_phoneOtpController.text,role:'worker');
-      if (mounted) setState(() => _isPhoneVerified=verified);
-    } catch (_) {if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Mobile verification failed.')));}
+      final rawPhone = _phoneController.text.trim();
+      final formattedPhone =
+          rawPhone.startsWith('+91') ? rawPhone : '+91$rawPhone';
+      final fullName =
+          '${_firstNameController.text.trim()} ${_lastNameController.text.trim()}'
+              .trim();
+      final verified = await Msg91Service.verifyOtp(
+        rawPhone: formattedPhone,
+        otp: otp,
+        role: 'worker',
+        email: _emailController.text.trim(),
+        fullName: fullName,
+        allowDevFallback: true,
+      );
+      if (!mounted) return;
+      setState(() => _isPhoneVerified = verified);
+      if (!verified) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Invalid OTP code. Please check and try again.'),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isPhoneVerified = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Mobile verification failed. Check the OTP and try again.'),
+          ),
+        );
+      }
+    }
   }
   void _proceedToSkills() async {
     final firstName = _firstNameController.text.trim();
@@ -231,6 +297,17 @@ class _ProfessionalSignupScreenState
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please link your Google account or provide a valid email'),
+        ),
+      );
+      return;
+    }
+    if (!_isPhoneVerified) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: CivilConnectColors.error,
+          content: Text(
+            'Please verify your mobile number with OTP before continuing.',
+          ),
         ),
       );
       return;
@@ -415,15 +492,40 @@ class _ProfessionalSignupScreenState
 
     try {
       final supabase = ref.read(supabaseClientProvider);
-      final currentUser = supabase.auth.currentUser;
-      if (currentUser != null) {
+      var currentUser = supabase.auth.currentUser;
+      var createdViaEmailSignUp = false;
+      final formattedPhone = phone.startsWith('+91') ? phone : '+91$phone';
+      if (currentUser == null) {
+        final signUpResponse = await supabase.auth.signUp(
+          email: email,
+          password: pass,
+          data: {
+            'role': 'worker',
+            'full_name': name,
+            'phone': formattedPhone,
+          },
+        );
+        currentUser = signUpResponse.user;
+        createdViaEmailSignUp = true;
+        if (currentUser != null && signUpResponse.session == null && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              backgroundColor: CivilConnectColors.success,
+              content: Text(
+                'Account created! Confirm your email, then sign in once approved.',
+              ),
+            ),
+          );
+        }
+      }
+      if (currentUser != null && supabase.auth.currentSession != null) {
         await SupabaseService(supabase).saveCompleteProfile(
           userId: currentUser.id,
           role: 'professional',
           fullName: name,
           firstName: firstName,
           lastName: lastName,
-          phone: phone,
+          phone: formattedPhone,
           email: email,
           gender: gender,
           dob: dob,
@@ -452,7 +554,7 @@ class _ProfessionalSignupScreenState
           serviceIds: matchedServiceIds,
           submitForReview: true,
         );
-        if (pass.isNotEmpty) {
+        if (!createdViaEmailSignUp && pass.isNotEmpty) {
           await SupabaseService(supabase).updatePassword(pass);
         }
       }
@@ -690,7 +792,7 @@ class _ProfessionalSignupScreenState
                   ),
                   alignment: Alignment.center,
                   child: Text(
-                    _isPhoneOtpSent ? 'Resend' : 'Get OTP',
+                    _isPhoneOtpSent ? 'Resend' : 'Generate OTP',
                     style: CivilConnectTypography.button(
                       color: CivilConnectColors.signatureYellow,
                       size: 13,

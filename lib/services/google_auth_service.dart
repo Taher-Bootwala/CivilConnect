@@ -105,8 +105,8 @@ class GoogleAuthService {
   static Future<bool> isSupabaseGoogleOAuthEnabled() => _isSupabaseGoogleOAuthEnabled();
 
   static Future<bool> _isSupabaseGoogleOAuthEnabled() async {
-    if (_supabaseGoogleEnabledCache != null) {
-      return _supabaseGoogleEnabledCache!;
+    if (_supabaseGoogleEnabledCache == true) {
+      return true;
     }
     try {
       final uri = Uri.parse('${AppConstants.supabaseUrl}/auth/v1/settings');
@@ -121,7 +121,9 @@ class GoogleAuthService {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         final external = data['external'] as Map<String, dynamic>?;
         final enabled = external?['google'] == true;
-        _supabaseGoogleEnabledCache = enabled;
+        if (enabled) {
+          _supabaseGoogleEnabledCache = true;
+        }
         return enabled;
       }
     } catch (_) {
@@ -271,8 +273,28 @@ class GoogleAuthService {
     }
   }
 
+  /// Removes a stale local cached email entry when Supabase reports no account exists.
+  static Future<void> removeLocalLinkedAccount(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_localRegistryKey);
+      if (raw != null && raw.isNotEmpty) {
+        final Map<String, dynamic> registry =
+            Map<String, dynamic>.from(jsonDecode(raw) as Map);
+        if (registry.remove(cleanEmail) != null) {
+          await prefs.setString(_localRegistryKey, jsonEncode(registry));
+        }
+      }
+      if (prefs.getString('user_email')?.trim().toLowerCase() == cleanEmail) {
+        await prefs.remove('user_email');
+      }
+    } catch (_) {}
+  }
+
   /// Checks whether the selected Google email is already linked to an existing
-  /// CivilConnect account (in Supabase `profiles` or local registered index).
+  /// CivilConnect account (authoritatively via Supabase when available, or local index in tests).
   static Future<LinkedGoogleAccount?> findLinkedAccount({
     required String email,
     SupabaseClient? supabaseClient,
@@ -280,8 +302,28 @@ class GoogleAuthService {
     final cleanEmail = email.trim().toLowerCase();
     if (cleanEmail.isEmpty) return null;
 
-    // 1. Check Supabase `profiles` table
+    // 1. When Supabase is active, trust ONLY Supabase backend state (never stale SharedPreferences)
     if (supabaseClient != null) {
+      try {
+        final rpcRes = await supabaseClient
+            .rpc('lookup_login_email', params: {'p_email': cleanEmail})
+            .timeout(const Duration(seconds: 4));
+        if (rpcRes is Map && rpcRes['exists'] == true) {
+          final role = (rpcRes['role'] ?? 'customer').toString();
+          return LinkedGoogleAccount(
+            email: cleanEmail,
+            role: role == 'worker' ? 'professional' : role,
+            name: '',
+            phone: '',
+          );
+        }
+        if (rpcRes is Map && rpcRes['exists'] == false) {
+          return null;
+        }
+      } catch (_) {
+        // Fallback when lookup_login_email migration hasn't been applied yet
+      }
+
       try {
         final row = await supabaseClient
             .from('profiles')
@@ -291,9 +333,10 @@ class GoogleAuthService {
             .timeout(const Duration(seconds: 4));
 
         if (row != null) {
+          final role = (row['role'] ?? 'customer').toString();
           return LinkedGoogleAccount(
             email: (row['email'] ?? cleanEmail).toString(),
-            role: (row['role'] ?? 'customer').toString(),
+            role: role == 'worker' ? 'professional' : role,
             name: (row['full_name'] ?? '').toString(),
             phone: (row['phone'] ?? '').toString(),
           );
@@ -301,6 +344,7 @@ class GoogleAuthService {
       } catch (e) {
         debugPrint('Supabase linked account lookup notice: $e');
       }
+      return null;
     }
 
     // 2. Check local registered accounts index in SharedPreferences

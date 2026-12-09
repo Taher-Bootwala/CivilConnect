@@ -22,7 +22,7 @@ serve(async (req) => {
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
     const body = await req.json();
-    const { action, phone, otp, full_name, role = "customer" } = body;
+    const { action, phone, otp, full_name, email: signup_email, role = "customer" } = body;
 
     if (!["customer","professional","worker"].includes(role)) throw new Error("Invalid account type");
     if (typeof phone !== "string" || !/^(?:\+?91)?[6-9]\d{9}$/.test(phone)) {
@@ -115,7 +115,10 @@ serve(async (req) => {
         let email = identity?.email;
         let id = identity?.id;
         if (!identity) {
-          email = crypto.randomUUID() + "@phone.civilhand.invalid";
+          const cleanSignupEmail = typeof signup_email === "string" && signup_email.includes("@")
+            ? signup_email.trim().toLowerCase()
+            : "";
+          email = cleanSignupEmail || (crypto.randomUUID() + "@phone.civilhand.invalid");
           const { data, error } = await supabase.auth.admin.createUser({ email, phone: formattedWithPlus, email_confirm:true, phone_confirm:true, user_metadata:{ role:expected, full_name:full_name || "" } });
           if (error) throw error;
           id = data.user.id;

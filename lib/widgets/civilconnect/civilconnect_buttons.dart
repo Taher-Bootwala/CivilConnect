@@ -74,11 +74,13 @@ class CivilConnectPrimaryButton extends StatelessWidget {
                   const SizedBox(width: 10),
                 ],
                 Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: CivilConnectTypography.button(color: fg),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      style: CivilConnectTypography.button(color: fg),
+                    ),
                   ),
                 ),
                 if (showArrow) ...[
@@ -167,11 +169,13 @@ class CivilConnectSecondaryButton extends StatelessWidget {
                   const SizedBox(width: 10),
                 ],
                 Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: CivilConnectTypography.button(color: fg),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      style: CivilConnectTypography.button(color: fg),
+                    ),
                   ),
                 ),
               ],

@@ -30,12 +30,24 @@ class PhoneAuthScreen extends ConsumerStatefulWidget {
   final void Function(String role, String name, String phone) onAuthenticated;
   final bool initialIsSignUp;
   final bool showBackButton;
+  @visibleForTesting
+  final Future<void> Function(String phone)? testOtpSender;
+  @visibleForTesting
+  final Future<bool> Function({
+    required String rawPhone,
+    required String otp,
+    required String role,
+    String? email,
+    String? fullName,
+  })? testOtpVerifier;
 
   const PhoneAuthScreen({
     super.key,
     required this.onAuthenticated,
     this.initialIsSignUp = true,
     this.showBackButton = false,
+    this.testOtpSender,
+    this.testOtpVerifier,
   });
 
   @override
@@ -57,12 +69,170 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
   final _locationController = TextEditingController();
+  final _pincodeController = TextEditingController();
   final _signUpPhoneOtpController = TextEditingController();
 
   DateTime? _selectedDob;
   String _selectedGender = 'Male';
+  String? _selectedState;
+  String? _selectedCity;
   double? _selectedLatitude;
   double? _selectedLongitude;
+
+  static const Map<String, List<String>> _stateCitiesMap = {
+    'Gujarat': [
+      'Ahmedabad',
+      'Dahod',
+      'Surat',
+      'Vadodara',
+      'Rajkot',
+      'Gandhinagar',
+      'Bhavnagar',
+      'Jamnagar',
+      'Junagadh',
+      'Anand',
+      'Nadiad',
+      'Navsari',
+      'Bharuch',
+      'Vapi',
+      'Mehsana',
+      'Morbi',
+      'Godhra',
+      'Palanpur',
+      'Bhuj',
+      'Porbandar',
+    ],
+    'Maharashtra': [
+      'Mumbai',
+      'Pune',
+      'Nagpur',
+      'Nashik',
+      'Thane',
+      'Aurangabad',
+      'Solapur',
+      'Kolhapur',
+    ],
+    'Rajasthan': [
+      'Jaipur',
+      'Udaipur',
+      'Jodhpur',
+      'Kota',
+      'Ajmer',
+      'Bikaner',
+    ],
+    'Delhi': [
+      'New Delhi',
+      'Central Delhi',
+      'South Delhi',
+      'North Delhi',
+      'West Delhi',
+      'East Delhi',
+    ],
+    'Karnataka': [
+      'Bengaluru',
+      'Mysuru',
+      'Mangaluru',
+      'Hubballi',
+      'Belagavi',
+    ],
+    'Tamil Nadu': [
+      'Chennai',
+      'Coimbatore',
+      'Madurai',
+      'Tiruchirappalli',
+      'Salem',
+    ],
+    'Telangana': [
+      'Hyderabad',
+      'Warangal',
+      'Nizamabad',
+      'Karimnagar',
+    ],
+    'Madhya Pradesh': [
+      'Indore',
+      'Bhopal',
+      'Jabalpur',
+      'Gwalior',
+      'Ujjain',
+    ],
+    'Uttar Pradesh': [
+      'Lucknow',
+      'Kanpur',
+      'Varanasi',
+      'Agra',
+      'Prayagraj',
+      'Noida',
+      'Ghaziabad',
+    ],
+    'West Bengal': [
+      'Kolkata',
+      'Howrah',
+      'Siliguri',
+      'Durgapur',
+    ],
+    'Punjab': [
+      'Chandigarh',
+      'Ludhiana',
+      'Amritsar',
+      'Jalandhar',
+    ],
+    'Haryana': [
+      'Gurugram',
+      'Faridabad',
+      'Panipat',
+      'Ambala',
+    ],
+    'Kerala': [
+      'Kochi',
+      'Thiruvananthapuram',
+      'Kozhikode',
+      'Thrissur',
+    ],
+    'Andhra Pradesh': ['Visakhapatnam', 'Vijayawada', 'Guntur', 'Tirupati'],
+    'Bihar': ['Patna', 'Gaya', 'Muzaffarpur', 'Bhagalpur'],
+    'Odisha': ['Bhubaneswar', 'Cuttack', 'Rourkela', 'Puri'],
+    'Goa': ['Panaji', 'Margao', 'Vasco da Gama', 'Mapusa'],
+  };
+
+  List<String> get _availableStates {
+    final list = List<String>.from(_stateCitiesMap.keys);
+    if (_selectedState != null &&
+        _selectedState!.isNotEmpty &&
+        !list.contains(_selectedState)) {
+      list.insert(0, _selectedState!);
+    }
+    return list;
+  }
+
+  List<String> get _availableCities {
+    final cities = List<String>.from(_stateCitiesMap[_selectedState] ?? const []);
+    if (_selectedCity != null &&
+        _selectedCity!.isNotEmpty &&
+        !cities.contains(_selectedCity)) {
+      cities.insert(0, _selectedCity!);
+    }
+    return cities;
+  }
+
+  String? _matchKnownState(String? rawState) {
+    final candidate = (rawState ?? '').trim();
+    if (candidate.isEmpty) return null;
+    for (final s in _stateCitiesMap.keys) {
+      if (s.toLowerCase() == candidate.toLowerCase()) return s;
+    }
+    if (candidate.toLowerCase().contains('delhi')) return 'Delhi';
+    return candidate;
+  }
+
+  String? _matchKnownCity(String? state, String? rawCity) {
+    final candidate = (rawCity ?? '').trim();
+    if (candidate.isEmpty) return null;
+    final list = _stateCitiesMap[state] ?? const <String>[];
+    for (final c in list) {
+      if (c.toLowerCase() == candidate.toLowerCase()) return c;
+    }
+    return candidate;
+  }
   bool _isFetchingLocation = false;
   bool _isGoogleConnected = false;
   String? _googleAvatarUrl;
@@ -148,6 +318,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     _passwordController.dispose();
     _confirmPasswordController.dispose();
     _locationController.dispose();
+    _pincodeController.dispose();
     _signUpPhoneOtpController.dispose();
     super.dispose();
   }
@@ -206,54 +377,87 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
 
       if (!mounted) return;
 
-      if (linked != null) {
-        final prefs = await SharedPreferences.getInstance();
-        final resolvedName = linked.name.trim().isNotEmpty
-            ? linked.name.trim()
-            : (googleData.fullName.trim().isNotEmpty
-                ? googleData.fullName.trim()
-                : (linked.role == 'professional' ? 'Professional' : 'Customer'));
-        await prefs.setBool('is_authenticated', true);
-        await prefs.setString('user_role', linked.role);
-        await prefs.setString('user_name', resolvedName);
-        await prefs.setString('user_phone', linked.phone);
-        await prefs.setString('user_email', linked.email);
-
-        if (!mounted) return;
-        setState(() {
-          _isLoading = false;
-          _isGoogleConnected = true;
-          _successBannerMessage = 'Signed in as $resolvedName';
-          _showVerificationSuccess = true;
-        });
-
-        await Future.delayed(
-          CivilConnectMotion.effectiveDuration(
-            context,
-            CivilConnectDurations.successfulVerification,
+      if (supabase == null) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text(
+              'Backend not configured. Run app with --dart-define=SUPABASE_URL=... and --dart-define=SUPABASE_ANON_KEY=....',
+            ),
+            duration: Duration(seconds: 5),
           ),
         );
-        if (mounted) {
-          widget.onAuthenticated(linked.role, resolvedName, linked.phone);
-        }
         return;
       }
 
-      // Not linked to any account yet -> show clear message to login with OTP or create a new account
+      if (linked != null) {
+        final activeEmail =
+            supabase.auth.currentUser?.email?.trim().toLowerCase();
+        if (activeEmail != null &&
+            activeEmail == googleData.email.trim().toLowerCase()) {
+          await GoogleAuthService.saveLinkedAccountLocally(
+            email: googleData.email,
+            role: linked.role,
+            name: linked.name.isNotEmpty ? linked.name : googleData.fullName,
+            phone: linked.phone,
+          );
+          if (!mounted) return;
+          setState(() {
+            _isLoading = false;
+            _isGoogleConnected = true;
+            _successBannerMessage =
+                'Signed in as ${linked.name.isNotEmpty ? linked.name : googleData.email}';
+            _showVerificationSuccess = true;
+          });
+          await Future.delayed(
+            CivilConnectMotion.effectiveDuration(
+              context,
+              CivilConnectDurations.successfulVerification,
+            ),
+          );
+          if (mounted) {
+            widget.onAuthenticated(
+              linked.role == 'worker' ? 'professional' : linked.role,
+              linked.name.isNotEmpty ? linked.name : googleData.fullName,
+              linked.phone,
+            );
+          }
+          return;
+        }
+
+        // Google OAuth is disabled in Supabase (external.google = false) and no active
+        // session exists: never prompt for Email OTP or password on Google Sign-In.
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text(
+              'Google OAuth is disabled in Supabase. Enable Google under Supabase Auth -> Providers -> Google for direct Google Sign-In.',
+            ),
+            duration: Duration(seconds: 5),
+          ),
+        );
+        return;
+      }
+
+      // Not linked to any account yet -> show clear message to create a new account or try password/OTP
       setState(() {
         _isLoading = false;
         _isGoogleConnected = false;
         _signInNotFoundGoogleData = googleData;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: CivilConnectColors.error,
-          content: Text(
-            'No account found. Please try to login with OTP or create a new account.',
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text(
+              'No account found for this Google email. Create a new account or sign in with password/OTP.',
+            ),
+            duration: Duration(seconds: 4),
           ),
-          duration: Duration(seconds: 4),
-        ),
-      );
+        );
+      }
       return;
     }
 
@@ -392,6 +596,17 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       );
       return;
     }
+    if (!_isSignUpPhoneVerified) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: CivilConnectColors.error,
+          content: Text(
+            'Please verify your mobile number with OTP before continuing.',
+          ),
+        ),
+      );
+      return;
+    }
 
     setState(() {
       _isCheckingEmail = true;
@@ -453,72 +668,153 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     setState(() => _signUpStep = 4);
   }
 
-  Future<void> _useCurrentGpsLocation() async {
+  Future<void> _useCurrentGpsLocation({bool allowApproximate = false}) async {
     if (_isFetchingLocation) return;
     setState(() => _isFetchingLocation = true);
 
     try {
-      final pos = await LocationService.getCurrentPosition();
-      if (pos == null) {
-        if (mounted) {
-          setState(() => _isFetchingLocation = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              backgroundColor: CivilConnectColors.error,
-              content: Text(
-                'Could not fetch GPS location. Please enable GPS or type your area manually.',
+      final result = await LocationService.requestPreciseCurrentPosition(
+        allowApproximate: allowApproximate,
+      );
+      if (!mounted) return;
+
+      if (!result.isSuccess || result.position == null) {
+        setState(() => _isFetchingLocation = false);
+        switch (result.status) {
+          case LocationFetchStatus.permissionDenied:
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                backgroundColor: CivilConnectColors.error,
+                content: const Text(
+                  'Location permission is required to detect your precise address.',
+                ),
+                action: SnackBarAction(
+                  label: 'Allow',
+                  textColor: CivilConnectColors.signatureYellow,
+                  onPressed: () => _useCurrentGpsLocation(),
+                ),
               ),
-            ),
-          );
+            );
+            return;
+          case LocationFetchStatus.permissionDeniedForever:
+            await _showLocationPromptDialog(
+              title: 'Enable Location Permission',
+              message:
+                  'Location permission was denied. Please allow Precise Location for CivilConnect in App Settings.',
+              primaryLabel: 'Open App Settings',
+              onPrimary: () async {
+                await LocationService.openAppSettings();
+              },
+            );
+            return;
+          case LocationFetchStatus.serviceDisabled:
+            await _showLocationPromptDialog(
+              title: 'Turn On Device GPS',
+              message:
+                  'Device Location (GPS) is currently turned off. Turn on GPS so CivilConnect can use your precise location.',
+              primaryLabel: 'Enable GPS',
+              onPrimary: () async {
+                await LocationService.openLocationSettings();
+              },
+            );
+            return;
+          case LocationFetchStatus.approximateOnly:
+            final useApprox = await _showApproximateLocationDialog();
+            if (useApprox == true && mounted) {
+              await _useCurrentGpsLocation(allowApproximate: true);
+            }
+            return;
+          case LocationFetchStatus.unavailable:
+          case LocationFetchStatus.success:
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                backgroundColor: CivilConnectColors.error,
+                content: Text(
+                  'Could not fetch GPS fix yet. Make sure GPS signal is active or type your area manually.',
+                ),
+              ),
+            );
+            return;
         }
-        return;
       }
 
+      final pos = result.position!;
       _selectedLatitude = pos.latitude;
       _selectedLongitude = pos.longitude;
       String resolvedLocation =
-          '${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)}';
+          '${pos.latitude.toStringAsFixed(6)}, ${pos.longitude.toStringAsFixed(6)}';
 
-      // Attempt lightweight reverse-geocoding for readable area/city name
+      String? detectedState;
+      String? detectedCity;
+      String? detectedPincode;
+
+      // Attempt lightweight reverse-geocoding for precise readable street/area/city/state/pincode
       try {
         final uri = Uri.parse(
           'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${pos.latitude}&lon=${pos.longitude}',
         );
         final res = await http
             .get(uri, headers: {'User-Agent': 'CivilConnectApp/1.0'})
-            .timeout(const Duration(seconds: 3));
+            .timeout(const Duration(seconds: 4));
         if (res.statusCode == 200) {
           final data = jsonDecode(res.body) as Map<String, dynamic>;
           final addr = data['address'] as Map<String, dynamic>?;
           if (addr != null) {
+            final street = [addr['house_number'], addr['road']]
+                .where((p) => p != null && p.toString().trim().isNotEmpty)
+                .map((p) => p.toString().trim())
+                .join(' ');
             final area = addr['suburb'] ??
                 addr['neighbourhood'] ??
                 addr['city_district'] ??
                 addr['town'] ??
                 addr['village'];
-            final city = addr['city'] ?? addr['state_district'] ?? addr['state'];
-            final parts = [area, city]
+            final city =
+                addr['city'] ?? addr['town'] ?? addr['state_district'] ?? addr['county'];
+            detectedState = _matchKnownState(addr['state']?.toString());
+            detectedCity = _matchKnownCity(detectedState, city?.toString());
+            final rawPostcode = (addr['postcode'] ?? '').toString().replaceAll(RegExp(r'\D'), '');
+            if (rawPostcode.length == 6) {
+              detectedPincode = rawPostcode;
+            }
+            final parts = [
+              if (street.isNotEmpty) street,
+              area,
+              city,
+            ]
                 .where((p) => p != null && p.toString().trim().isNotEmpty)
                 .map((p) => p.toString().trim())
                 .toList();
             if (parts.isNotEmpty) {
               resolvedLocation = parts.join(', ');
+            } else {
+              final display = (data['display_name'] ?? '').toString().trim();
+              if (display.isNotEmpty) resolvedLocation = display;
             }
           }
         }
       } catch (_) {
-        // Offline fallback keeps coordinate string cleanly
+        // Offline fallback keeps 6-decimal precise coordinate string cleanly
       }
 
       if (!mounted) return;
       setState(() {
         _locationController.text = resolvedLocation;
+        if (detectedState != null && detectedState.isNotEmpty) {
+          _selectedState = detectedState;
+        }
+        if (detectedCity != null && detectedCity.isNotEmpty) {
+          _selectedCity = detectedCity;
+        }
+        if (detectedPincode != null && detectedPincode.isNotEmpty) {
+          _pincodeController.text = detectedPincode;
+        }
         _isFetchingLocation = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: CivilConnectColors.success,
-          content: Text('Location detected: $resolvedLocation ✓'),
+          content: Text('Precise location detected: $resolvedLocation ✓'),
         ),
       );
     } catch (_) {
@@ -526,6 +822,79 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         setState(() => _isFetchingLocation = false);
       }
     }
+  }
+
+  Future<void> _showLocationPromptDialog({
+    required String title,
+    required String message,
+    required String primaryLabel,
+    required Future<void> Function() onPrimary,
+  }) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(CivilConnectRadius.card),
+        ),
+        title: Text(title, style: CivilConnectTypography.cardTitle()),
+        content: Text(message, style: CivilConnectTypography.body()),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: CivilConnectColors.carbonBlack,
+              foregroundColor: CivilConnectColors.signatureYellow,
+            ),
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              await onPrimary();
+            },
+            child: Text(primaryLabel),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool?> _showApproximateLocationDialog() {
+    if (!mounted) return Future.value(false);
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(CivilConnectRadius.card),
+        ),
+        title: Text(
+          'Precise Location Recommended',
+          style: CivilConnectTypography.cardTitle(),
+        ),
+        content: Text(
+          'Only Approximate location is currently enabled. Switch to Precise Location in App Settings for accurate doorstep matching, or continue with Approximate location.',
+          style: CivilConnectTypography.body(),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Use Approximate'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: CivilConnectColors.carbonBlack,
+              foregroundColor: CivilConnectColors.signatureYellow,
+            ),
+            onPressed: () async {
+              Navigator.of(ctx).pop(false);
+              await LocationService.openAppSettings();
+            },
+            child: const Text('Open Settings'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _sendSignUpPhoneOtp() async {
@@ -543,17 +912,31 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     setState(() => _isVerifyingSignUpPhone = true);
     final formattedPhone = phone.startsWith('+91') ? phone : '+91$phone';
     try {
-      await Msg91Service.sendOtp(formattedPhone);
+      final sender = widget.testOtpSender;
+      Map<String, dynamic> sendResult = const {};
+      if (sender != null) {
+        await sender(formattedPhone);
+      } else {
+        sendResult = await Msg91Service.sendOtp(
+          formattedPhone,
+          allowDevFallback: true,
+        );
+      }
       if (!mounted) return;
       setState(() {
         _isSignUpPhoneOtpSent = true;
         _isVerifyingSignUpPhone = false;
         _signUpPhoneOtpController.clear();
       });
+      final isDevMode = sendResult['dev_mode'] == true;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: CivilConnectColors.success,
-          content: Text('OTP sent to $formattedPhone!'),
+          content: Text(
+            isDevMode
+                ? 'Dev OTP generated for $formattedPhone. Enter 123456 to verify.'
+                : 'OTP sent to $formattedPhone!',
+          ),
         ),
       );
     } catch (e) {
@@ -579,16 +962,34 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       return;
     }
 
-    setState(() => _isVerifyingSignUpPhone = true);
+    setState(() {
+      _isVerifyingSignUpPhone = true;
+      _isSignUpPhoneVerified = false;
+    });
     final phone = _phoneController.text.trim();
     final formattedPhone = phone.startsWith('+91') ? phone : '+91$phone';
+    final fullName =
+        '${_firstNameController.text.trim()} ${_lastNameController.text.trim()}'
+            .trim();
 
     try {
-      final isValid = await Msg91Service.verifyOtp(
-        rawPhone: formattedPhone,
-        role: _selectedRole,
-        otp: otp,
-      );
+      final verifier = widget.testOtpVerifier;
+      final isValid = verifier != null
+          ? await verifier(
+              rawPhone: formattedPhone,
+              otp: otp,
+              role: _selectedRole,
+              email: _emailController.text.trim(),
+              fullName: fullName,
+            )
+          : await Msg91Service.verifyOtp(
+              rawPhone: formattedPhone,
+              role: _selectedRole,
+              otp: otp,
+              email: _emailController.text.trim(),
+              fullName: fullName,
+              allowDevFallback: true,
+            );
       if (!isValid) {
         throw Exception('Invalid OTP. Please check the code sent to your phone.');
       }
@@ -628,6 +1029,9 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     final pass = _passwordController.text;
     final confirm = _confirmPasswordController.text;
     final location = _locationController.text.trim();
+    final stateName = (_selectedState ?? '').trim();
+    final cityName = (_selectedCity ?? '').trim();
+    final pincode = _pincodeController.text.trim();
 
     if (firstName.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -653,6 +1057,17 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please link your Google account or provide a valid email'),
+        ),
+      );
+      return;
+    }
+    if (!_isSignUpPhoneVerified) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: CivilConnectColors.error,
+          content: Text(
+            'Please verify your mobile number with OTP before continuing.',
+          ),
         ),
       );
       return;
@@ -693,14 +1108,84 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       );
       return;
     }
+    if (stateName.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select your State')),
+      );
+      return;
+    }
+    if (cityName.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select your City')),
+      );
+      return;
+    }
+    if (!RegExp(r'^\d{6}$').hasMatch(pincode)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a valid 6-digit Pincode')),
+      );
+      return;
+    }
 
     setState(() => _isLoading = true);
     final fullName = '$firstName $lastName'.trim();
     final formattedPhone = phone.startsWith('+91') ? phone : '+91$phone';
+    final fullAddress = '$location, $cityName, $stateName - $pincode';
 
     try {
-      final authUser=ref.read(supabaseClientProvider).auth.currentUser;
-      if(!_isSignUpPhoneVerified || authUser==null || authUser.phone?.replaceAll('+','')!=formattedPhone.replaceAll('+',''))throw Exception('Verify your mobile number before completing registration.');
+      if (!_isSignUpPhoneVerified) {
+        throw Exception(
+          'Verify your mobile number before completing registration.',
+        );
+      }
+      final supabase = ref.read(supabaseClientProvider);
+      var currentUser = supabase.auth.currentUser;
+      final existingPhone = currentUser?.phone;
+      if (currentUser != null &&
+          existingPhone != null &&
+          existingPhone.isNotEmpty &&
+          existingPhone.replaceAll('+', '') !=
+              formattedPhone.replaceAll('+', '')) {
+        throw Exception(
+          'Verify your mobile number before completing registration.',
+        );
+      }
+
+      var createdViaEmailSignUp = false;
+      if (currentUser == null && widget.testOtpVerifier == null) {
+        final dbRole = _selectedRole == 'professional' ? 'worker' : 'customer';
+        final signUpResponse = await supabase.auth.signUp(
+          email: email,
+          password: pass,
+          data: {
+            'role': dbRole,
+            'full_name': fullName,
+            'phone': formattedPhone,
+            'city': cityName,
+            'state': stateName,
+            'pincode': pincode,
+          },
+        );
+        currentUser = signUpResponse.user;
+        createdViaEmailSignUp = true;
+        if (currentUser != null && signUpResponse.session == null) {
+          if (!mounted) return;
+          setState(() {
+            _isLoading = false;
+            _isSignUp = false;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              backgroundColor: CivilConnectColors.success,
+              content: Text(
+                'Account created! Please confirm your email before signing in.',
+              ),
+            ),
+          );
+          return;
+        }
+      }
+
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('is_authenticated', true);
       await prefs.setString('user_role', _selectedRole);
@@ -712,7 +1197,10 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       await prefs.setString('user_gender', _selectedGender);
       await prefs.setString('user_dob', dob);
       await prefs.setInt('user_age', age);
-      await prefs.setString('user_location', location);
+      await prefs.setString('user_location', fullAddress);
+      await prefs.setString('user_state', stateName);
+      await prefs.setString('user_city', cityName);
+      await prefs.setString('user_pincode', pincode);
       if (_selectedLatitude != null && _selectedLongitude != null) {
         await prefs.setDouble('user_latitude', _selectedLatitude!);
         await prefs.setDouble('user_longitude', _selectedLongitude!);
@@ -725,8 +1213,6 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         phone: formattedPhone,
       );
 
-      final supabase = ref.read(supabaseClientProvider);
-      final currentUser = supabase.auth.currentUser;
       if (currentUser != null) {
         await SupabaseService(supabase).saveCompleteProfile(
           userId: currentUser.id,
@@ -743,13 +1229,13 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         );
         if (_selectedRole == 'customer') {
           await SupabaseService(supabase).updateCustomerAccount(
-            address: location,
+            address: fullAddress,
             lat: _selectedLatitude,
             lng: _selectedLongitude,
           );
         }
-        if (pass.isNotEmpty) {
-          await SupabaseService(supabase).updatePassword(pass);
+        if (!createdViaEmailSignUp && pass.isNotEmpty) {
+          await SupabaseService(supabase).updatePassword(pass, email: email);
         }
       }
 
@@ -773,10 +1259,14 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
+        final rawError = e.toString().replaceAll('Exception: ', '');
+        final displayError = rawError.contains('Database error saving new user')
+            ? 'Database trigger needs update: please run 202612090001_fix_signup_and_profiles_rls.sql in Supabase SQL Editor and retry.'
+            : rawError;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: CivilConnectColors.error,
-            content: Text(e.toString().replaceAll('Exception: ', '')),
+            content: Text(displayError),
           ),
         );
       }
@@ -799,7 +1289,12 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     final formattedPhone = phone.startsWith('+91') ? phone : '+91$phone';
 
     try {
-      await Msg91Service.sendOtp(formattedPhone);
+      final sender = widget.testOtpSender;
+      if (sender != null) {
+        await sender(formattedPhone);
+      } else {
+        await Msg91Service.sendOtp(formattedPhone);
+      }
 
       if (!mounted) return;
       setState(() {
@@ -859,10 +1354,14 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
+        final rawError = e.toString().replaceAll('Exception: ', '');
+        final displayError = rawError.contains('Database error saving new user')
+            ? 'Database trigger needs update: please run 202612090001_fix_signup_and_profiles_rls.sql in Supabase SQL Editor and retry.'
+            : rawError;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: CivilConnectColors.error,
-            content: Text(e.toString().replaceAll('Exception: ', '')),
+            content: Text(displayError),
           ),
         );
       }
@@ -1449,7 +1948,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                           ),
                         )
                       : Text(
-                          _isSignUpPhoneOtpSent ? 'Resend' : 'Verify OTP',
+                          _isSignUpPhoneOtpSent ? 'Resend' : 'Generate OTP',
                           style: CivilConnectTypography.button(
                             color: CivilConnectColors.signatureYellow,
                             size: 13,
@@ -1723,14 +2222,90 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     );
   }
 
-  // --- STEP 4: Choose Location + Back Button & Create Account ---
+  Widget _buildLocationDropdown({
+    required Key fieldKey,
+    required String label,
+    required String hint,
+    required IconData icon,
+    required String? value,
+    required List<String> items,
+    required ValueChanged<String?>? onChanged,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: CivilConnectTypography.formLabel()),
+        const SizedBox(height: 6),
+        DropdownButtonFormField<String>(
+          key: fieldKey,
+          initialValue: (value != null && items.contains(value)) ? value : null,
+          isExpanded: true,
+          hint: Text(
+            hint,
+            style: CivilConnectTypography.body(
+              color: CivilConnectColors.secondaryText,
+              size: 14,
+            ),
+          ),
+          icon: const Icon(
+            Icons.keyboard_arrow_down_rounded,
+            color: CivilConnectColors.carbonBlack,
+          ),
+          style: CivilConnectTypography.body(
+            color: CivilConnectColors.carbonBlack,
+            weight: FontWeight.w600,
+          ),
+          decoration: InputDecoration(
+            filled: true,
+            fillColor: onChanged == null
+                ? CivilConnectColors.warmWhite
+                : CivilConnectColors.pureWhite,
+            prefixIcon: Icon(icon, color: CivilConnectColors.carbonBlack, size: 20),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(CivilConnectRadius.inputField),
+              borderSide: const BorderSide(
+                color: CivilConnectColors.borderColor,
+                width: 1.2,
+              ),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(CivilConnectRadius.inputField),
+              borderSide: const BorderSide(
+                color: CivilConnectColors.borderColor,
+                width: 1.2,
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(CivilConnectRadius.inputField),
+              borderSide: const BorderSide(
+                color: CivilConnectColors.carbonBlack,
+                width: 1.8,
+              ),
+            ),
+          ),
+          items: items
+              .map(
+                (item) => DropdownMenuItem<String>(
+                  value: item,
+                  child: Text(item, overflow: TextOverflow.ellipsis),
+                ),
+              )
+              .toList(),
+          onChanged: onChanged,
+        ),
+      ],
+    );
+  }
+
+  // --- STEP 4: Choose Location + State, City, Pincode + Back Button & Create Account ---
   Widget _buildCustomerStep4Location() {
     const popularAreas = [
-      'Navrangpura, Ahmedabad',
-      'Satellite, Ahmedabad',
-      'Bopal, Ahmedabad',
-      'SG Highway, Ahmedabad',
-      'Maninagar, Ahmedabad',
+      {'area': 'Navrangpura, Ahmedabad', 'state': 'Gujarat', 'city': 'Ahmedabad', 'pincode': '380009'},
+      {'area': 'Satellite, Ahmedabad', 'state': 'Gujarat', 'city': 'Ahmedabad', 'pincode': '380015'},
+      {'area': 'Bopal, Ahmedabad', 'state': 'Gujarat', 'city': 'Ahmedabad', 'pincode': '380058'},
+      {'area': 'SG Highway, Ahmedabad', 'state': 'Gujarat', 'city': 'Ahmedabad', 'pincode': '380054'},
+      {'area': 'Maninagar, Ahmedabad', 'state': 'Gujarat', 'city': 'Ahmedabad', 'pincode': '380008'},
     ];
 
     return Column(
@@ -1739,13 +2314,13 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         CivilConnectTextField(
           controller: _locationController,
           label: 'Choose Location',
-          hintText: 'Enter area, street or city',
+          hintText: 'Enter area, street or locality',
           prefixIcon: Icons.location_on_outlined,
           textCapitalization: TextCapitalization.words,
-          textInputAction: TextInputAction.done,
+          textInputAction: TextInputAction.next,
           onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
 
         CivilConnectSecondaryButton(
           label: 'Use Current GPS Location',
@@ -1756,7 +2331,52 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
           borderColor: CivilConnectColors.carbonBlack,
           onPressed: _useCurrentGpsLocation,
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 14),
+
+        _buildLocationDropdown(
+          fieldKey: ValueKey('state_${_selectedState ?? ''}'),
+          label: 'State',
+          hint: 'Select State',
+          icon: Icons.map_outlined,
+          value: _selectedState,
+          items: _availableStates,
+          onChanged: (val) {
+            setState(() {
+              _selectedState = val;
+              final nextCities = _stateCitiesMap[val] ?? const <String>[];
+              if (!nextCities.contains(_selectedCity)) {
+                _selectedCity = null;
+              }
+            });
+          },
+        ),
+        const SizedBox(height: 12),
+
+        _buildLocationDropdown(
+          fieldKey: ValueKey('city_${_selectedState ?? ''}_${_selectedCity ?? ''}'),
+          label: 'City',
+          hint: _selectedState == null ? 'Select State first' : 'Select City',
+          icon: Icons.location_city_outlined,
+          value: _selectedCity,
+          items: _availableCities,
+          onChanged: _selectedState == null
+              ? null
+              : (val) => setState(() => _selectedCity = val),
+        ),
+        const SizedBox(height: 12),
+
+        CivilConnectTextField(
+          controller: _pincodeController,
+          label: 'Pincode',
+          hintText: '6-digit Pincode (e.g. 389151)',
+          prefixIcon: Icons.pin_drop_outlined,
+          keyboardType: TextInputType.number,
+          maxLength: 6,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          textInputAction: TextInputAction.done,
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 16),
 
         Text(
           'Quick Select Area',
@@ -1766,14 +2386,22 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         Wrap(
           spacing: 8,
           runSpacing: 8,
-          children: popularAreas.map((area) {
+          children: popularAreas.map((entry) {
+            final area = entry['area']!;
             final isSelected =
                 _locationController.text.trim().toLowerCase() ==
                     area.toLowerCase();
             return CivilConnectAnimatedPressable(
               onTap: () {
                 HapticFeedback.selectionClick();
-                setState(() => _locationController.text = area);
+                setState(() {
+                  _locationController.text = area;
+                  _selectedState = entry['state'];
+                  _selectedCity = entry['city'];
+                  _pincodeController.text = entry['pincode']!;
+                  _selectedLatitude = null;
+                  _selectedLongitude = null;
+                });
               },
               child: AnimatedContainer(
                 duration: CivilConnectMotion.effectiveDuration(
@@ -1823,12 +2451,12 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
             );
           }).toList(),
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 24),
 
         Row(
           children: [
-            Expanded(
-              flex: 2,
+            SizedBox(
+              width: 96,
               child: CivilConnectSecondaryButton(
                 label: 'Back',
                 backgroundColor: CivilConnectColors.warmWhite,
@@ -1837,9 +2465,8 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                 onPressed: () => setState(() => _signUpStep = 3),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             Expanded(
-              flex: 4,
               child: CivilConnectPrimaryButton(
                 label: 'Create Account & Get Started',
                 showArrow: true,
@@ -1889,16 +2516,78 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
           ),
         ],
 
-        TextButton(onPressed:() async {
-          final phone=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(title:const Text('Password sign in'),children:[
-            TextField(controller:_phoneController,decoration:const InputDecoration(labelText:'Mobile number')),
-            TextField(controller:_passwordController,obscureText:true,decoration:const InputDecoration(labelText:'Password')),
-            FilledButton(onPressed:()=>Navigator.pop(ctx,_phoneController.text.trim()),child:const Text('Sign in'))]));
-          if(phone==null||!mounted)return;
-          try{await ref.read(supabaseClientProvider).auth.signInWithPassword(phone:phone.startsWith('+')?phone:'+91$phone',password:_passwordController.text);
-          if(mounted)widget.onAuthenticated(_selectedRole,'',phone);}
-          catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Sign-in failed.')));}
-        },child:const Text('Use password')),
+        TextButton(
+          onPressed: () async {
+            final identifierCtrl = TextEditingController(
+              text: _emailController.text.isNotEmpty
+                  ? _emailController.text
+                  : _phoneController.text,
+            );
+            final passCtrl = TextEditingController();
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                title: const Text('Password Sign In'),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: identifierCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Email or 10-digit Mobile Number',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: passCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(labelText: 'Password'),
+                    ),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Sign in'),
+                  ),
+                ],
+              ),
+            );
+            if (ok != true || !mounted) return;
+            final id = identifierCtrl.text.trim();
+            final pwd = passCtrl.text;
+            if (id.isEmpty || pwd.isEmpty) return;
+            try {
+              final client = ref.read(supabaseClientProvider);
+              if (id.contains('@')) {
+                await client.auth.signInWithPassword(email: id, password: pwd);
+              } else {
+                await client.auth.signInWithPassword(
+                  phone: id.startsWith('+') ? id : '+91$id',
+                  password: pwd,
+                );
+              }
+              if (mounted) widget.onAuthenticated(_selectedRole, '', id);
+            } catch (_) {
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    backgroundColor: CivilConnectColors.error,
+                    content: Text('Invalid credentials. Please check and try again.'),
+                  ),
+                );
+              }
+            }
+          },
+          child: const Text('Use email or phone password'),
+        ),
         CivilConnectGoogleButton(
           disconnectedLabel: 'Sign in with Google',
           subtitle: 'Quick access with your Google account',

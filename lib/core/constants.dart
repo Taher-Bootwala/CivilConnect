@@ -9,14 +9,15 @@ class AppConstants {
   static const int cashWarningThresholdPaise = 400000; // ₹4,000 (80%)
   static const int minAdvanceBookingMinutes = 30;
 
-  // Supabase Config
+  // Supabase Config (public project URL & publishable anon key; override via --dart-define for staging/prod)
   static const String supabaseUrl = String.fromEnvironment(
     'SUPABASE_URL',
-    defaultValue: '',
+    defaultValue: 'https://behkfciyftvbzvyxetbi.supabase.co',
   );
   static const String supabaseAnonKey = String.fromEnvironment(
     'SUPABASE_ANON_KEY',
-    defaultValue: '',
+    defaultValue:
+        'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJlaGtmY2l5ZnR2Ynp2eXhldGJpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIxNjMwMzEsImV4cCI6MjEwNzczOTAzMX0.YmmTMYmiIZAXkrgKqNCPEJ-kQuk8Aggs9vXq7ZjfZWo',
   );
 
   // Cloudinary Storage Config (25GB Free Storage for images & docs)

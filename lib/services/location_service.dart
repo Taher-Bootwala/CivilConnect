@@ -2,8 +2,31 @@
 // Enforces mandatory device GPS availability on startup for customers and laborers
 
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
+
+enum LocationFetchStatus {
+  success,
+  serviceDisabled,
+  permissionDenied,
+  permissionDeniedForever,
+  approximateOnly,
+  unavailable,
+}
+
+class LocationFetchResult {
+  final LocationFetchStatus status;
+  final Position? position;
+
+  const LocationFetchResult({
+    required this.status,
+    this.position,
+  });
+
+  bool get isSuccess =>
+      status == LocationFetchStatus.success && position != null;
+}
 
 class LocationService {
   /// Checks if device GPS / location services are active
@@ -11,7 +34,7 @@ class LocationService {
     try {
       return await Geolocator.isLocationServiceEnabled();
     } catch (_) {
-      return true; // Web fallback if browser lacks geolocator API
+      return kIsWeb;
     }
   }
 
@@ -20,7 +43,7 @@ class LocationService {
     try {
       return await Geolocator.checkPermission();
     } catch (_) {
-      return LocationPermission.always;
+      return kIsWeb ? LocationPermission.always : LocationPermission.denied;
     }
   }
 
@@ -29,7 +52,7 @@ class LocationService {
     try {
       return await Geolocator.requestPermission();
     } catch (_) {
-      return LocationPermission.always;
+      return kIsWeb ? LocationPermission.always : LocationPermission.denied;
     }
   }
 
@@ -51,29 +74,86 @@ class LocationService {
     }
   }
 
-  /// Returns current position if available
-  static Future<Position?> getCurrentPosition() async {
+  /// Requests location permission, checks GPS + precise accuracy, and fetches current GPS coordinates.
+  static Future<LocationFetchResult> requestPreciseCurrentPosition({
+    bool allowApproximate = false,
+  }) async {
     try {
-      final isEnabled = await isLocationServiceEnabled();
-      if (!isEnabled) return null;
-
       LocationPermission permission = await checkPermission();
-      if (permission == LocationPermission.denied) {
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.unableToDetermine) {
         permission = await requestPermission();
-        if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
-          return null;
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        return const LocationFetchResult(
+          status: LocationFetchStatus.permissionDeniedForever,
+        );
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.unableToDetermine) {
+        return const LocationFetchResult(
+          status: LocationFetchStatus.permissionDenied,
+        );
+      }
+
+      final isEnabled = await isLocationServiceEnabled();
+      if (!isEnabled) {
+        return const LocationFetchResult(
+          status: LocationFetchStatus.serviceDisabled,
+        );
+      }
+
+      if (!kIsWeb && !allowApproximate) {
+        try {
+          var accuracy = await Geolocator.getLocationAccuracy();
+          if (accuracy == LocationAccuracyStatus.reduced) {
+            await requestPermission();
+            accuracy = await Geolocator.getLocationAccuracy();
+            if (accuracy == LocationAccuracyStatus.reduced) {
+              return const LocationFetchResult(
+                status: LocationFetchStatus.approximateOnly,
+              );
+            }
+          }
+        } catch (_) {
+          // Some older platforms/emulators do not report getLocationAccuracy
         }
       }
 
-      return await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 10),
-        ),
+      Position? pos;
+      try {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.best,
+            timeLimit: Duration(seconds: 15),
+          ),
+        );
+      } catch (_) {
+        pos = await Geolocator.getLastKnownPosition();
+      }
+
+      if (pos == null) {
+        return const LocationFetchResult(
+          status: LocationFetchStatus.unavailable,
+        );
+      }
+
+      return LocationFetchResult(
+        status: LocationFetchStatus.success,
+        position: pos,
       );
     } catch (_) {
-      return null;
+      return const LocationFetchResult(
+        status: LocationFetchStatus.unavailable,
+      );
     }
+  }
+
+  /// Returns current position if available
+  static Future<Position?> getCurrentPosition() async {
+    final res = await requestPreciseCurrentPosition(allowApproximate: true);
+    return res.position;
   }
 
   /// Reverse geocodes coordinates into a human-readable address when network is available.

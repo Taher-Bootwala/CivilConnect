@@ -19,7 +19,7 @@ Future<void> main() async {
       await Supabase.initialize(
         url: AppConstants.supabaseUrl,
         publishableKey: AppConstants.supabaseAnonKey,
-      );
+      ).timeout(const Duration(seconds: 5));
     } catch (_) {}
   }
   runApp(const ProviderScope(child: CivilHandApp()));
@@ -40,7 +40,7 @@ class _AppState extends State<CivilHandApp> {
   @override
   void initState() {
     super.initState();
-    check();
+    check(null, false);
     try {
       subscription = Supabase.instance.client.auth.onAuthStateChange.listen((
         event,
@@ -56,19 +56,30 @@ class _AppState extends State<CivilHandApp> {
     super.dispose();
   }
 
-  Future<void> check([String? selected]) async {
+  Future<void> check([String? selected, bool notifyLoading = true]) async {
     final generation = ++request;
-    setState(() {
-      loading = true;
-      profile = null;
-      restriction = null;
-    });
+    if (notifyLoading && mounted) {
+      setState(() {
+        loading = true;
+        profile = null;
+        restriction = null;
+      });
+    }
     Map<String, dynamic>? row;
     String? message;
     try {
-      final db = Supabase.instance.client;
-      final user = db.auth.currentUser;
-      if (user != null) {
+      if (AppConstants.supabaseUrl.isEmpty ||
+          AppConstants.supabaseAnonKey.isEmpty) {
+        if (selected != null) {
+          message =
+              'Backend configuration missing. Run with SUPABASE_URL and SUPABASE_ANON_KEY.';
+        }
+      } else {
+        final db = Supabase.instance.client;
+        final user = db.auth.currentUser;
+        if (user == null && selected != null) {
+          message = 'No active authentication session was created. Please sign in again.';
+        } else if (user != null) {
         row = await db
             .from('profiles')
             .select('id,role,is_active,full_name,email')
@@ -97,18 +108,19 @@ class _AppState extends State<CivilHandApp> {
           }
         }
       }
-      if (message == null && user != null) {
-        try {
-          final mRow = await db
-              .from('app_config')
-              .select('value')
-              .eq('key', 'maintenance_mode')
-              .maybeSingle();
-          final val = mRow?['value'];
-          if (val is Map && val['enabled'] == true) {
-            message = (val['message'] ?? 'CivilConnect is undergoing scheduled maintenance.').toString();
-          }
-        } catch (_) {}
+        if (message == null && user != null) {
+          try {
+            final mRow = await db
+                .from('app_config')
+                .select('value')
+                .eq('key', 'maintenance_mode')
+                .maybeSingle();
+            final val = mRow?['value'];
+            if (val is Map && val['enabled'] == true) {
+              message = (val['message'] ?? 'CivilConnect is undergoing scheduled maintenance.').toString();
+            }
+          } catch (_) {}
+        }
       }
     } catch (_) {
       if (AppConstants.supabaseUrl.isNotEmpty)
@@ -148,19 +160,23 @@ class _AppState extends State<CivilHandApp> {
     title: 'CivilConnect',
     debugShowCheckedModeBanner: false,
     theme: AppTheme.lightTheme,
-    home: LocationGuardWrapper(
-      child: loading
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-          : restriction != null
-          ? ApplicationStatusScreen(
-              profile: profile,
-              restrictionMessage: restriction!,
-              onRefresh: check,
-              onSignOut: logout,
-            )
-          : profile == null
-          ? WelcomeScreen(onAuthenticated: (role, _, _) => check(role))
-          : AccountDashboard(profile!, logout, key: ValueKey(profile!['id'])),
-    ),
+    home: loading
+        ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+        : restriction != null
+        ? ApplicationStatusScreen(
+            profile: profile,
+            restrictionMessage: restriction!,
+            onRefresh: check,
+            onSignOut: logout,
+          )
+        : profile == null
+        ? WelcomeScreen(onAuthenticated: (role, _, _) => check(role))
+        : LocationGuardWrapper(
+            child: AccountDashboard(
+              profile!,
+              logout,
+              key: ValueKey(profile!['id']),
+            ),
+          ),
   );
 }

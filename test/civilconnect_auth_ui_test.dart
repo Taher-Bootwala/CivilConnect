@@ -125,6 +125,31 @@ void main() {
   });
 
   testWidgets(
+      'WelcomeScreen survives compact/expanded viewport resize without multiple ScrollController attachment',
+      (WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      wrapWithApp(
+        WelcomeScreen(onAuthenticated: (_, _, _) {}),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+
+    // Cross the compact height threshold (610px) down and back up
+    await tester.binding.setSurfaceSize(const Size(360, 560));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.takeException(), isNull);
+
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.takeException(), isNull);
+    expect(find.text('Good help.\nBetter homes.'), findsOneWidget);
+  });
+
+  testWidgets(
       'Sign In & Create Account keep Customer and Professional roles inside the page',
       (WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -190,6 +215,15 @@ void main() {
         PhoneAuthScreen(
           initialIsSignUp: true,
           onAuthenticated: (_, _, _) {},
+          testOtpSender: (_) async {},
+          testOtpVerifier: ({
+            required String rawPhone,
+            required String otp,
+            required String role,
+            String? email,
+            String? fullName,
+          }) async =>
+              otp == '123456',
         ),
       ),
     );
@@ -218,7 +252,7 @@ void main() {
     // Step 2: Phone & Email + Verification controls + Back button
     expect(find.text('STEP 2 OF 4'), findsOneWidget);
     expect(find.text('Mobile Number'), findsOneWidget);
-    expect(find.text('Verify OTP'), findsOneWidget);
+    expect(find.text('Generate OTP'), findsOneWidget);
     expect(find.text('Email Address'), findsOneWidget);
     expect(find.text('Verify Email with Google'), findsOneWidget);
     expect(find.text('Back'), findsOneWidget);
@@ -243,7 +277,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('9876543210'), findsOneWidget);
 
+    // Attempting Next WITHOUT verifying OTP must stay on Step 2
     final nextStep2 = find.text('Next: Password');
+    await tester.ensureVisible(nextStep2);
+    await tester.pump();
+    await tester.tap(nextStep2);
+    await tester.pumpAndSettle();
+    expect(find.text('STEP 2 OF 4'), findsOneWidget);
+    expect(
+      find.text('Please verify your mobile number with OTP before continuing.'),
+      findsOneWidget,
+    );
+    ScaffoldMessenger.of(
+      tester.element(find.byType(PhoneAuthScreen)),
+    ).clearSnackBars();
+    await tester.pumpAndSettle();
+
+    // Click Generate OTP -> enter WRONG OTP -> Confirm -> must still stay on Step 2
+    final sendOtpBtn = find.text('Generate OTP');
+    await tester.ensureVisible(sendOtpBtn);
+    await tester.pump();
+    await tester.tap(sendOtpBtn);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).at(1), '999999');
+    final confirmOtpBtn = find.text('Confirm');
+    await tester.ensureVisible(confirmOtpBtn);
+    await tester.pump();
+    await tester.tap(confirmOtpBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(nextStep2);
+    await tester.pumpAndSettle();
+    expect(find.text('STEP 2 OF 4'), findsOneWidget);
+
+    // Enter VALID OTP -> Confirm -> Next: Password advances to Step 3
+    await tester.enterText(find.byType(TextField).at(1), '123456');
+    await tester.ensureVisible(confirmOtpBtn);
+    await tester.pump();
+    await tester.tap(confirmOtpBtn);
+    await tester.pumpAndSettle();
+
     await tester.ensureVisible(nextStep2);
     await tester.pump();
     await tester.tap(nextStep2);
@@ -265,14 +338,31 @@ void main() {
     await tester.tap(nextStep3);
     await tester.pumpAndSettle();
 
-    // Step 4: Choose Location + GPS button + Back + Create Account & Get Started
+    // Step 4: Choose Location + State, City, Pincode + GPS button + Back + Create Account & Get Started
     expect(find.text('STEP 4 OF 4'), findsOneWidget);
     expect(find.text('Choose Location'), findsNWidgets(2)); // Step bar + field label
     expect(find.text('Use Current GPS Location'), findsOneWidget);
+    expect(find.text('State'), findsOneWidget);
+    expect(find.text('City'), findsOneWidget);
+    expect(find.text('Pincode'), findsOneWidget);
     expect(find.text('Back'), findsOneWidget);
     expect(find.text('Create Account & Get Started'), findsOneWidget);
 
+    // Quick Select Area sets area, State (Gujarat), City (Ahmedabad), and Pincode (380009)
+    final navrangpuraChip = find.text('Navrangpura, Ahmedabad');
+    await tester.ensureVisible(navrangpuraChip);
+    await tester.pump();
+    await tester.tap(navrangpuraChip);
+    await tester.pumpAndSettle();
+    expect(find.text('Gujarat'), findsOneWidget);
+    expect(find.text('Ahmedabad'), findsOneWidget);
+    expect(find.text('380009'), findsOneWidget);
+
     // Back from Step 4 returns to Step 3 with password preserved
+    ScaffoldMessenger.of(
+      tester.element(find.byType(PhoneAuthScreen)),
+    ).clearSnackBars();
+    await tester.pumpAndSettle();
     final backFromStep4 = find.text('Back');
     await tester.ensureVisible(backFromStep4);
     await tester.pump();
@@ -296,6 +386,7 @@ void main() {
 
     expect(find.text('STEP 1 OF 4'), findsOneWidget);
     expect(find.text('Personal & Account'), findsOneWidget);
+    expect(find.text('Generate OTP'), findsOneWidget);
     expect(find.text('Continue with Google'), findsOneWidget);
     expect(find.text('Next: Select Skills & Experience'), findsOneWidget);
   });
@@ -365,6 +456,15 @@ void main() {
         PhoneAuthScreen(
           initialIsSignUp: true,
           onAuthenticated: (_, _, _) {},
+          testOtpSender: (_) async {},
+          testOtpVerifier: ({
+            required String rawPhone,
+            required String otp,
+            required String role,
+            String? email,
+            String? fullName,
+          }) async =>
+              otp == '123456',
         ),
       ),
     );
@@ -391,7 +491,46 @@ void main() {
     await tester.enterText(find.byType(TextField).at(0), '9876543210');
     await tester.enterText(find.byType(TextField).at(1), 'existing.user@gmail.com');
 
+    // Attempting Next WITHOUT verifying OTP must stay on Step 2
     final nextStep2 = find.text('Next: Password');
+    await tester.ensureVisible(nextStep2);
+    await tester.pump();
+    await tester.tap(nextStep2);
+    await tester.pumpAndSettle();
+    expect(find.text('STEP 2 OF 4'), findsOneWidget);
+    expect(
+      find.text('Please verify your mobile number with OTP before continuing.'),
+      findsOneWidget,
+    );
+    ScaffoldMessenger.of(
+      tester.element(find.byType(PhoneAuthScreen)),
+    ).clearSnackBars();
+    await tester.pumpAndSettle();
+
+    // Click Generate OTP -> enter WRONG OTP -> Confirm -> must still stay on Step 2
+    final sendOtpBtn = find.text('Generate OTP');
+    await tester.ensureVisible(sendOtpBtn);
+    await tester.pump();
+    await tester.tap(sendOtpBtn);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).at(1), '999999');
+    final confirmOtpBtn = find.text('Confirm');
+    await tester.ensureVisible(confirmOtpBtn);
+    await tester.pump();
+    await tester.tap(confirmOtpBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(nextStep2);
+    await tester.pumpAndSettle();
+    expect(find.text('STEP 2 OF 4'), findsOneWidget);
+
+    // Enter VALID OTP -> Confirm -> Next: Password advances to Step 3
+    await tester.enterText(find.byType(TextField).at(1), '123456');
+    await tester.ensureVisible(confirmOtpBtn);
+    await tester.pump();
+    await tester.tap(confirmOtpBtn);
+    await tester.pumpAndSettle();
+
     await tester.ensureVisible(nextStep2);
     await tester.pump();
     await tester.tap(nextStep2);
