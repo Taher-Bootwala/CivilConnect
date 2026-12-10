@@ -355,7 +355,7 @@ class SupabaseService {
     });
   }
 
-  // 8. Professional KYC Submission
+  // 8. Professional KYC Submission (via hardened SECURITY DEFINER RPC; never stores full Aadhaar)
   Future<void> submitKyc({
     required String laborId,
     required String idType,
@@ -363,18 +363,12 @@ class SupabaseService {
     required String idFrontUrl,
     String? idBackUrl,
   }) async {
-    await client.from('labor_kyc').insert({
-      'labor_id': laborId,
-      'id_type': idType,
-      'id_number_masked': idNumberMasked,
-      'id_document_front_url': idFrontUrl,
-      'id_document_back_url': idBackUrl,
-      'status': 'submitted',
+    await client.rpc('submit_kyc_application', params: {
+      'p_id_type': idType,
+      'p_id_number_masked': idNumberMasked,
+      'p_front_url': idFrontUrl,
+      'p_back_url': idBackUrl,
     });
-
-    await client.from('labor_profiles').update({
-      'kyc_status': 'submitted',
-    }).eq('id', laborId);
   }
 
   // 9. Payouts & Balance Inquiries

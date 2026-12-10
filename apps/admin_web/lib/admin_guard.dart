@@ -8,6 +8,15 @@ class AdminSessionState {
   final bool isMfaVerified; // AAL2
   final Set<String> permissions;
 
+  static const Set<String> superAdminOnlyPermissions = {
+    'admins.manage',
+    'permissions.manage',
+    'settings.manage',
+    'financials.refund',
+    'dues.manage',
+    'audit.view',
+  };
+
   const AdminSessionState({
     required this.userId,
     required this.email,
@@ -25,6 +34,7 @@ class AdminSessionState {
     if (!isAuthorizedAdmin) return false;
     if (role == 'super_admin') return true;
     if (code == null || code.isEmpty) return true;
+    if (superAdminOnlyPermissions.contains(code)) return false;
     return permissions.contains(code);
   }
 
@@ -43,3 +53,24 @@ class AdminSessionState {
     return AdminRoutes.dashboard;
   }
 }
+
+/// Neutralizes CSV / spreadsheet formula injection (CWE-1236) and applies RFC 4180 quoting.
+String sanitizeCsvCell(Object? value) {
+  final raw = (value ?? '').toString().replaceAll(RegExp(r'[\r\n]+'), ' ');
+  final trimmedLeft = raw.trimLeft();
+  final dangerousStart = RegExp(r'^[=+\-@]');
+  final needsFormulaEscape =
+      dangerousStart.hasMatch(trimmedLeft) ||
+      raw.startsWith('\t') ||
+      raw.startsWith('\r');
+  final safe = needsFormulaEscape ? "'$raw" : raw;
+  final escaped = safe.replaceAll('"', '""');
+  return '"$escaped"';
+}
+
+bool isStrongAdminPassword(String password) =>
+    password.length >= 12 &&
+    RegExp(r'[A-Z]').hasMatch(password) &&
+    RegExp(r'[a-z]').hasMatch(password) &&
+    RegExp(r'\d').hasMatch(password) &&
+    RegExp(r'[^A-Za-z0-9]').hasMatch(password);

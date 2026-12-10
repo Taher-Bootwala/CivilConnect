@@ -92,12 +92,12 @@ class _UsersDirectoryViewState extends State<UsersDirectoryView> {
       });
       if (!mounted) return;
       setState(() => _future = _load());
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        const SnackBar(
           backgroundColor: CivilConnectColors.error,
-          content: Text('Moderation update failed: $e'),
+          content: Text('Moderation update denied or failed.'),
         ),
       );
     }
@@ -141,7 +141,7 @@ class _UsersDirectoryViewState extends State<UsersDirectoryView> {
                   return const Center(child: CircularProgressIndicator());
                 }
                 if (snap.hasError) {
-                  return Center(child: Text('Error loading users: ${snap.error}'));
+                  return const Center(child: Text('Unable to load user directory.'));
                 }
                 final rows = snap.data!.where((r) {
                   if (_search.isEmpty) return true;

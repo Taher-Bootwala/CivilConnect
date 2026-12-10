@@ -84,13 +84,13 @@ class _WorkerApplicationsViewState extends State<WorkerApplicationsView> {
         ),
       );
       setState(() => _future = _load());
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        const SnackBar(
           backgroundColor: CivilConnectColors.error,
           content: Text(
-            'Could not apply decision (check KYC verified state or permissions): $e',
+            'Could not apply decision. Verify KYC verification status and reviewer permissions.',
           ),
         ),
       );
@@ -156,7 +156,7 @@ class _WorkerApplicationsViewState extends State<WorkerApplicationsView> {
                   return const Center(child: CircularProgressIndicator());
                 }
                 if (snap.hasError) {
-                  return Center(child: Text('Error loading queue: ${snap.error}'));
+                  return const Center(child: Text('Unable to load worker applications queue.'));
                 }
                 final allRows = snap.data!;
                 final rows = _statusFilter == 'all'

@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
+import '../../core/security_validators.dart';
 import '../../core/theme.dart';
 import '../../providers/app_providers.dart';
 import '../../services/location_service.dart';
@@ -700,9 +701,13 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     final pass = _passwordController.text;
     final confirm = _confirmPasswordController.text;
 
-    if (pass.length < 6) {
+    if (!SecurityValidators.isValidAccountPassword(pass)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password must be at least 6 characters')),
+        const SnackBar(
+          content: Text(
+            'Password must be at least 8 characters and include letters and numbers',
+          ),
+        ),
       );
       return;
     }
@@ -1137,9 +1142,13 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       );
       return;
     }
-    if (pass.length < 6) {
+    if (!SecurityValidators.isValidAccountPassword(pass)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password must be at least 6 characters')),
+        const SnackBar(
+          content: Text(
+            'Password must be at least 8 characters and include letters and numbers',
+          ),
+        ),
       );
       return;
     }
@@ -1236,33 +1245,6 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         }
       }
 
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('is_authenticated', true);
-      await prefs.setString('user_role', _selectedRole);
-      await prefs.setString('user_name', fullName);
-      await prefs.setString('user_first_name', firstName);
-      await prefs.setString('user_last_name', lastName);
-      await prefs.setString('user_phone', formattedPhone);
-      await prefs.setString('user_email', email);
-      await prefs.setString('user_gender', _selectedGender);
-      await prefs.setString('user_dob', dob);
-      await prefs.setInt('user_age', age);
-      await prefs.setString('user_location', fullAddress);
-      await prefs.setString('user_state', stateName);
-      await prefs.setString('user_city', cityName);
-      await prefs.setString('user_pincode', pincode);
-      if (_selectedLatitude != null && _selectedLongitude != null) {
-        await prefs.setDouble('user_latitude', _selectedLatitude!);
-        await prefs.setDouble('user_longitude', _selectedLongitude!);
-      }
-
-      await GoogleAuthService.saveLinkedAccountLocally(
-        email: email,
-        role: _selectedRole,
-        name: fullName,
-        phone: formattedPhone,
-      );
-
       if (currentUser != null) {
         await SupabaseService(supabase).saveCompleteProfile(
           userId: currentUser.id,
@@ -1289,6 +1271,12 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         }
       }
 
+      // Minimize unencrypted SharedPreferences to non-sensitive UI session hints only
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('is_authenticated', true);
+      await prefs.setString('user_role', _selectedRole);
+      await prefs.setString('user_name', fullName);
+
       if (!mounted) return;
       setState(() {
         _isLoading = false;
@@ -1306,17 +1294,13 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       if (mounted) {
         widget.onAuthenticated(_selectedRole, fullName, formattedPhone);
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() => _isLoading = false);
-        final rawError = e.toString().replaceAll('Exception: ', '');
-        final displayError = rawError.contains('Database error saving new user')
-            ? 'Database trigger needs update: please run 202612090001_fix_signup_and_profiles_rls.sql in Supabase SQL Editor and retry.'
-            : rawError;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          const SnackBar(
             backgroundColor: CivilConnectColors.error,
-            content: Text(displayError),
+            content: Text('Registration could not be completed. Please verify your details and try again.'),
           ),
         );
       }
@@ -1401,17 +1385,13 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
           content: Text('OTP sent successfully to $formattedPhone!'),
         ),
       );
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() => _isLoading = false);
-        final rawError = e.toString().replaceAll('Exception: ', '');
-        final displayError = rawError.contains('Database error saving new user')
-            ? 'Database trigger needs update: please run 202612090001_fix_signup_and_profiles_rls.sql in Supabase SQL Editor and retry.'
-            : rawError;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          const SnackBar(
             backgroundColor: CivilConnectColors.error,
-            content: Text(displayError),
+            content: Text('Could not resend verification code. Please wait and try again.'),
           ),
         );
       }

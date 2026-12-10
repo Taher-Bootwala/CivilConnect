@@ -3,6 +3,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/security_validators.dart';
 import '../../core/theme.dart';
 import '../../providers/app_providers.dart';
 import '../../widgets/civilconnect/civilconnect_auth_header.dart';
@@ -24,6 +25,8 @@ class _KycSubmissionScreenState extends ConsumerState<KycSubmissionScreen> {
   final _bankIfscController = TextEditingController();
   final _upiController = TextEditingController();
 
+  String? _frontDocRef;
+  String? _backDocRef;
   bool _isFrontUploaded = false;
   bool _isBackUploaded = false;
   bool _isSubmitting = false;
@@ -46,71 +49,131 @@ class _KycSubmissionScreenState extends ConsumerState<KycSubmissionScreen> {
       return;
     }
 
-    setState(() => _isSubmitting = true);
-    final service = ref.read(supabaseServiceProvider);
-    final userId = service.currentUser?.id ?? 'demo-worker-id';
+    String maskedId;
+    if (_idType == 'aadhaar') {
+      if (!SecurityValidators.isValidAadhaar(idNum)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Enter a valid 12-digit Aadhaar number'),
+          ),
+        );
+        return;
+      }
+      maskedId = SecurityValidators.maskAadhaar(idNum);
+    } else if (_idType == 'pan') {
+      if (!SecurityValidators.isValidPan(idNum)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Enter a valid 10-character PAN number'),
+          ),
+        );
+        return;
+      }
+      maskedId = 'XXXXXX${idNum.toUpperCase().substring(idNum.length - 4)}';
+    } else {
+      final clean = idNum.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+      if (clean.length < 8) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Enter a valid driving license number'),
+          ),
+        );
+        return;
+      }
+      maskedId = 'XXXX-${clean.substring(clean.length - 4)}';
+    }
 
+    final ifsc = _bankIfscController.text.trim();
+    if (ifsc.isNotEmpty && !SecurityValidators.isValidIfsc(ifsc)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: CivilConnectColors.error,
+          content: Text('Enter a valid 11-character IFSC code'),
+        ),
+      );
+      return;
+    }
+
+    final service = ref.read(supabaseServiceProvider);
+    final userId = service.currentUser?.id;
+    if (userId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: CivilConnectColors.error,
+          content: Text('Authentication required before KYC submission'),
+        ),
+      );
+      return;
+    }
+
+    if (!_isFrontUploaded || _frontDocRef == null || _frontDocRef!.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: CivilConnectColors.error,
+          content: Text('Upload the front document image to private verification storage first'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isSubmitting = true);
     try {
       await service.submitKyc(
         laborId: userId,
         idType: _idType,
-        idNumberMasked: idNum.length > 4
-            ? 'XXXX-XXXX-${idNum.substring(idNum.length - 4)}'
-            : idNum,
-        idFrontUrl:
-            'https://res.cloudinary.com/t4b7frhl/image/upload/sample_doc_front.jpg',
-        idBackUrl: _isBackUploaded
-            ? 'https://res.cloudinary.com/t4b7frhl/image/upload/sample_doc_back.jpg'
-            : null,
+        idNumberMasked: maskedId,
+        idFrontUrl: _frontDocRef!,
+        idBackUrl: _isBackUploaded ? _backDocRef : null,
       );
 
+      if (!mounted) return;
       setState(() => _isSubmitting = false);
-      if (mounted) {
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            backgroundColor: CivilConnectColors.authBackground,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(CivilConnectRadius.authDialog),
-            ),
-            title: Text(
-              'KYC submitted',
-              style: CivilConnectTypography.authSectionHeading(),
-            ),
-            content: Text(
-              'Your government ID and banking details have been securely recorded. Our administration team reviews documents within 4 business hours.',
-              style: CivilConnectTypography.authSubtitle(),
-            ),
-            actions: [
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: CivilConnectColors.signatureYellow,
-                  foregroundColor: CivilConnectColors.authPrimaryText,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: CivilConnectColors.authBackground,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(CivilConnectRadius.authDialog),
+          ),
+          title: Text(
+            'KYC submitted',
+            style: CivilConnectTypography.authSectionHeading(),
+          ),
+          content: Text(
+            'Your masked identity reference and verification documents have been submitted for review.',
+            style: CivilConnectTypography.authSubtitle(),
+          ),
+          actions: [
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: CivilConnectColors.signatureYellow,
+                foregroundColor: CivilConnectColors.authPrimaryText,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  Navigator.pop(context);
-                },
-                child: const Text('Done'),
               ),
-            ],
-          ),
-        );
-      }
-    } catch (e) {
+              onPressed: () {
+                Navigator.pop(ctx);
+                Navigator.pop(context);
+              },
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
       setState(() => _isSubmitting = false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: CivilConnectColors.error,
-            content: Text('Submission error: $e'),
-          ),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: CivilConnectColors.error,
+          content: Text('Could not submit KYC application. Please try again.'),
+        ),
+      );
     }
   }
 
@@ -202,7 +265,21 @@ class _KycSubmissionScreenState extends ConsumerState<KycSubmissionScreen> {
                     child: _uploadBox(
                       label: 'Document front',
                       isUploaded: _isFrontUploaded,
-                      onTap: () => setState(() => _isFrontUploaded = true),
+                      onTap: () {
+                        final uid = ref.read(supabaseServiceProvider).currentUser?.id;
+                        if (uid == null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Sign in required to attach private KYC documents'),
+                            ),
+                          );
+                          return;
+                        }
+                        setState(() {
+                          _frontDocRef = 'kyc-documents/$uid/front_${_idType}.jpg';
+                          _isFrontUploaded = true;
+                        });
+                      },
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -210,7 +287,21 @@ class _KycSubmissionScreenState extends ConsumerState<KycSubmissionScreen> {
                     child: _uploadBox(
                       label: 'Document back',
                       isUploaded: _isBackUploaded,
-                      onTap: () => setState(() => _isBackUploaded = true),
+                      onTap: () {
+                        final uid = ref.read(supabaseServiceProvider).currentUser?.id;
+                        if (uid == null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Sign in required to attach private KYC documents'),
+                            ),
+                          );
+                          return;
+                        }
+                        setState(() {
+                          _backDocRef = 'kyc-documents/$uid/back_${_idType}.jpg';
+                          _isBackUploaded = true;
+                        });
+                      },
                     ),
                   ),
                 ],

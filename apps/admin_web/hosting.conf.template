@@ -1,30 +1,51 @@
 server {
-    listen 80;
-    server_name ${ADMIN_HOST};
-    return 301 https://$host$request_uri;
-}
-
-server {
     listen 443 ssl http2;
-    server_name ${ADMIN_HOST};
+    server_name __ADMIN_HOST__;
+    server_tokens off;
 
-    ssl_certificate     ${ADMIN_CERT_FILE};
-    ssl_certificate_key ${ADMIN_KEY_FILE};
+    ssl_certificate     __ADMIN_CERT_FILE__;
+    ssl_certificate_key __ADMIN_KEY_FILE__;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5:!3DES:!RC4;
+    ssl_prefer_server_ciphers on;
 
-    root /srv/civilconnect/admin-web;
+    root /var/www/civilconnect-admin;
     index index.html;
+    autoindex off;
+
+    set $security_csp "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests;";
 
     add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
     add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "no-referrer" always;
-    add_header Content-Security-Policy "frame-ancestors 'none';" always;
+    add_header Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=(), publickey-credentials-create=(self), publickey-credentials-get=(self)" always;
+    add_header Content-Security-Policy $security_csp always;
 
+    # Repeat security headers inside exact locations so Nginx does not drop server-level add_header rules
     location = /index.html {
-        add_header Cache-Control "no-store, no-cache, must-revalidate";
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=(), publickey-credentials-create=(self), publickey-credentials-get=(self)" always;
+        add_header Content-Security-Policy $security_csp always;
+        add_header Cache-Control "no-store, no-cache, must-revalidate" always;
     }
 
     location = /flutter_bootstrap.js {
-        add_header Cache-Control "no-store, no-cache, must-revalidate";
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=(), publickey-credentials-create=(self), publickey-credentials-get=(self)" always;
+        add_header Content-Security-Policy $security_csp always;
+        add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+    }
+
+    location ~ /\. {
+        deny all;
+        return 404;
     }
 
     location / {

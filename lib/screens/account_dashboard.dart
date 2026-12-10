@@ -17,6 +17,26 @@ class AccountDashboard extends StatelessWidget {
     if (role == 'worker') {
       return WorkerShell(profile: profile, onSignOut: logout);
     }
-    return CustomerShell(profile: profile, onSignOut: logout);
+    if (role == 'customer') {
+      return CustomerShell(profile: profile, onSignOut: logout);
+    }
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Account access is restricted in the mobile application.'),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: logout,
+                child: const Text('Sign out'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

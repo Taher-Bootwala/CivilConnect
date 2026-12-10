@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:civilhand/core/civilconnect_tokens.dart';
+import 'lib/admin_guard.dart';
 
 class Administrators extends StatefulWidget {
   const Administrators({super.key});
@@ -55,9 +56,9 @@ class _AdministratorsState extends State<Administrators> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          const SnackBar(
             backgroundColor: CivilConnectColors.error,
-            content: Text('Could not update access: $e'),
+            content: Text('Could not update administrator access. Check permissions and target status.'),
           ),
         );
       }
@@ -109,7 +110,11 @@ class _AdministratorsState extends State<Administrators> {
                               permissions
                                 ..clear()
                                 ..addAll(
-                                  (t['permissions'] as List).map((e) => '$e'),
+                                  (t['permissions'] as List)
+                                      .map((e) => '$e')
+                                      .where((code) => !AdminSessionState
+                                          .superAdminOnlyPermissions
+                                          .contains(code)),
                                 );
                             }),
                           ),
@@ -117,7 +122,10 @@ class _AdministratorsState extends State<Administrators> {
                     ),
                   ],
                   const Divider(),
-                  for (final p in catalog)
+                  for (final p in catalog.where(
+                    (c) => !AdminSessionState.superAdminOnlyPermissions
+                        .contains(c['code']),
+                  ))
                     CheckboxListTile(
                       dense: true,
                       title: Text('${p['code']}'),

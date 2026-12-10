@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
+    "dev": "echo DEPRECATED prototype — use apps/admin_web instead && exit 1",
+    "build": "echo DEPRECATED prototype — do not build or deploy && exit 1",
+    "start": "echo DEPRECATED prototype — do not deploy && exit 1",
     "lint": "next lint"
   },
   "dependencies": {

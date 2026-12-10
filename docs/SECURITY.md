@@ -1,13 +1,11 @@
-# Security findings
+# CivilConnect Security Overview
 
-Rotate the previously committed MSG91 authentication key in MSG91 and configure its replacement only in Edge Function secrets. Earlier Git history and distributed app builds may retain the old credential.
+Detailed security documentation is organized under `docs/`:
 
-The previous Auth trigger accepted administrative user metadata. The old profile and labor update policies covered role, KYC and financial columns. Migration 002 restricts those grants, disables legacy admins and places legacy active or previously submitted workers in review. Independently verify historical KYC provenance before approving any legacy record.
-
-The Aadhaar form accepted an arbitrary six-digit value. The separate legacy upload screen supplied sample document URLs and the Cloudinary helper used an unsigned upload. The Aadhaar action is isolated. Reconnecting the approved verification provider and validating private storage, consent and audited reviewer access are release blockers.
-
-The payment handler now requires a separate webhook signing secret and verifies both webhooks (`payment.captured`, `order.paid`, `payment_link.paid`) and client checkout HMAC signatures (`verify_online_payment`). Verify capture, retries, order expiry, charge reconciliation and payout behavior in staging. The prior payout handler simulated processed transfers. Production disbursement requires a provider-backed transfer and verified callback.
-
-The public mobile app strictly isolates `customer` and `worker` identities, removes all administrative navigation/UI, and enforces worker approval (`approved` + `verified`) before exposing booking operations. Administrative actions require Email + Password + TOTP (`aal2`), active `profiles.is_active`, and explicit granular permissions in `admin_permissions` (or `super_admin`), backed by immutable entries in `audit_logs`.
-
-Validate Auth rate limits, OTP abuse controls, session revocation, RLS and Storage across every client role before enabling production traffic.
+- [SECURITY_AUDIT.md](SECURITY_AUDIT.md) — Executive security audit summary, confirmed vulnerability table, and residual risks.
+- [SECURITY_REMEDIATION.md](SECURITY_REMEDIATION.md) — Detailed remediation changelog across PostgreSQL migrations, Edge Functions, Flutter mobile, Flutter Web admin portal, Android, and Nginx hosting.
+- [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) — Verified static analysis, Flutter test results, admin web build results, and staging SQL verification commands.
+- [THREAT_MODEL.md](THREAT_MODEL.md) — Trust boundaries, threat actors, and STRIDE mitigations.
+- [SECURITY_DEPLOYMENT_CHECKLIST.md](SECURITY_DEPLOYMENT_CHECKLIST.md) — Pre-production security gates.
+- [CREDENTIAL_ROTATION.md](CREDENTIAL_ROTATION.md) — Provider key and secret rotation procedure.
+- [INCIDENT_RESPONSE.md](INCIDENT_RESPONSE.md) — Containment, triage, and recovery playbook.

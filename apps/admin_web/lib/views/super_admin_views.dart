@@ -155,10 +155,13 @@ class _PlatformSettingsViewState extends State<PlatformSettingsView> {
         'p_value': decoded,
       });
       if (mounted) setState(() => _future = _load());
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: CivilConnectColors.error, content: Text('Invalid JSON or denied: $e')),
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Invalid JSON payload or access denied.'),
+          ),
         );
       }
     }

@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
+import '../../core/security_validators.dart';
 import '../../core/theme.dart';
 import '../../providers/app_providers.dart';
 import '../../services/google_auth_service.dart';
@@ -329,9 +330,13 @@ class _ProfessionalSignupScreenState
       );
       return;
     }
-    if (pass.length < 6) {
+    if (!SecurityValidators.isValidAccountPassword(pass)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password must be at least 6 characters')),
+        const SnackBar(
+          content: Text(
+            'Password must be at least 8 characters and include letters and numbers',
+          ),
+        ),
       );
       return;
     }
@@ -347,38 +352,15 @@ class _ProfessionalSignupScreenState
 
     _nameController.text = '$firstName $lastName'.trim();
 
-    // Check duplicate in Supabase database
     setState(() => _isCheckingDuplicate = true);
-    final formattedPhone = '+91$phone';
 
     try {
       final supabase = ref.read(supabaseClientProvider);
-      final existingPhone = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('phone', formattedPhone)
-          .maybeSingle();
-      final existingEmail = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('email', email)
-          .maybeSingle();
-
-      if (existingPhone != null && existingPhone['id'] != supabase.auth.currentUser?.id) {
-        if (mounted) {
-          setState(() => _isCheckingDuplicate = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              backgroundColor: CivilConnectColors.error,
-              content: Text(
-                'An account with this mobile number already exists! Please sign in.',
-              ),
-            ),
-          );
-        }
-        return;
-      }
-      if (existingEmail != null) {
+      final res = await supabase.rpc(
+        'lookup_login_email',
+        params: {'p_email': email.trim().toLowerCase()},
+      );
+      if (res is Map && res['exists'] == true) {
         if (mounted) {
           setState(() => _isCheckingDuplicate = false);
           ScaffoldMessenger.of(context).showSnackBar(
@@ -393,7 +375,7 @@ class _ProfessionalSignupScreenState
         return;
       }
     } catch (_) {
-      // In local offline mode continue safely
+      // Offline / test provider fallback handled cleanly at signup
     }
 
     if (mounted) {
@@ -442,9 +424,13 @@ class _ProfessionalSignupScreenState
     final pass = _passwordController.text;
     final confirm = _confirmPasswordController.text;
 
-    if (pass.length < 6) {
+    if (!SecurityValidators.isValidAccountPassword(pass)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password must be at least 6 characters')),
+        const SnackBar(
+          content: Text(
+            'Password must be at least 8 characters and include letters and numbers',
+          ),
+        ),
       );
       return;
     }
@@ -467,28 +453,6 @@ class _ProfessionalSignupScreenState
     final age = int.tryParse(_ageController.text.trim()) ?? 0;
     final gender = _selectedGender;
     final skills = _selectedSkills.toList();
-
-    // Persist registration in SharedPreferences as authenticated professional in "pending" status
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('is_authenticated', true);
-    await prefs.setString('user_role', 'professional');
-    await prefs.setString('user_name', name);
-    await prefs.setString('user_first_name', firstName);
-    await prefs.setString('user_last_name', lastName);
-    await prefs.setString('user_phone', phone);
-    await prefs.setString('user_email', email);
-    await prefs.setString('user_gender', gender);
-    await prefs.setString('user_dob', dob);
-    await prefs.setInt('user_age', age);
-    await prefs.setString('kyc_status', 'pending');
-    await prefs.setStringList('user_skills', skills);
-
-    await GoogleAuthService.saveLinkedAccountLocally(
-      email: email,
-      role: 'professional',
-      name: name,
-      phone: phone,
-    );
 
     try {
       final supabase = ref.read(supabaseClientProvider);
@@ -518,7 +482,19 @@ class _ProfessionalSignupScreenState
           );
         }
       }
-      if (currentUser != null && supabase.auth.currentSession != null) {
+      if (currentUser == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              backgroundColor: CivilConnectColors.error,
+              content: Text('Could not create professional account. Please try again.'),
+            ),
+          );
+        }
+        return;
+      }
+
+      if (supabase.auth.currentSession != null) {
         await SupabaseService(supabase).saveCompleteProfile(
           userId: currentUser.id,
           role: 'professional',
@@ -558,11 +534,27 @@ class _ProfessionalSignupScreenState
           await SupabaseService(supabase).updatePassword(pass);
         }
       }
-    } catch (e) {
-      debugPrint('Supabase profile sync notice: $e');
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('is_authenticated', true);
+      await prefs.setString('user_role', 'professional');
+      await prefs.setString('user_name', name);
+      await prefs.setString('kyc_status', 'pending');
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Registration could not be completed. Verify your details and connection.'),
+          ),
+        );
+      }
+      return;
     }
 
-    setState(() => _currentStep = 5);
+    if (mounted) {
+      setState(() => _currentStep = 5);
+    }
   }
 
   String _stepHeading() {

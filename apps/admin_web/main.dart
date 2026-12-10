@@ -1,12 +1,19 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:civilhand/core/constants.dart';
 import 'package:civilhand/core/theme.dart';
 import 'package:civilhand/widgets/civilconnect/sign_out_confirmation_dialog.dart';
 import 'administrators.dart';
 import 'catalogue.dart';
+import 'super_admins.dart';
 import 'lib/admin_guard.dart';
 import 'lib/admin_routes.dart';
+import 'lib/totp_helpers.dart';
+import 'lib/webauthn_bridge.dart';
 import 'lib/views/bookings_disputes_view.dart';
 import 'lib/views/dashboard_view.dart';
 import 'lib/views/financials_view.dart';
@@ -60,14 +67,20 @@ class _ConsoleState extends State<Console> {
   final email = TextEditingController();
   final password = TextEditingController();
   final code = TextEditingController();
+  final passkeyLabelCtrl = TextEditingController();
 
-  String stage = 'loading'; // loading | login | invited | mfa | reset | console
+  String stage = 'loading'; // loading | login | invited | mfa | passkey_setup | reset | console
   String currentRoute = AdminRoutes.dashboard;
   String message = '';
   String factor = '';
   String secret = '';
+  String totpQrSvg = '';
+  String totpUri = '';
+  bool obscurePassword = true;
   bool busy = false;
   AdminSessionState? sessionState;
+  Timer? _idleTimer;
+  static const Duration _idleTimeout = Duration(minutes: 15);
 
   @override
   void initState() {
@@ -75,11 +88,42 @@ class _ConsoleState extends State<Console> {
     run(refresh);
   }
 
+  void _resetIdleTimer() {
+    _idleTimer?.cancel();
+    if (stage == 'console' && sessionState != null) {
+      _idleTimer = Timer(_idleTimeout, () async {
+        if (!mounted) return;
+        _clearSensitiveMemory();
+        await db.auth.signOut();
+        if (mounted) {
+          setState(() {
+            message = 'Session signed out due to 15 minutes of inactivity.';
+          });
+          await refresh();
+        }
+      });
+    }
+  }
+
+  void _clearSensitiveMemory() {
+    _idleTimer?.cancel();
+    factor = '';
+    secret = '';
+    totpQrSvg = '';
+    totpUri = '';
+    password.clear();
+    code.clear();
+    passkeyLabelCtrl.clear();
+    sessionState = null;
+  }
+
   @override
   void dispose() {
+    _clearSensitiveMemory();
     email.dispose();
     password.dispose();
     code.dispose();
+    passkeyLabelCtrl.dispose();
     super.dispose();
   }
 
@@ -124,16 +168,55 @@ class _ConsoleState extends State<Console> {
 
     final aal = db.auth.mfa.getAuthenticatorAssuranceLevel().currentLevel;
     if (aal != AuthenticatorAssuranceLevels.aal2) {
-      final factors = (await db.auth.mfa.listFactors()).totp;
-      if (factors.isEmpty) {
-        final enrolled = await db.auth.mfa.enroll(factorType: FactorType.totp);
+      final factorsResp = await db.auth.mfa.listFactors();
+      if (factorsResp.totp.isEmpty) {
+        for (final stale in factorsResp.all.where(
+          (f) => f.factorType == FactorType.totp && f.status == FactorStatus.unverified,
+        )) {
+          await db.auth.mfa.unenroll(stale.id);
+        }
+        final enrolled = await db.auth.mfa.enroll(
+          factorType: FactorType.totp,
+          issuer: 'CivilConnect Admin',
+          friendlyName: (p['email'] ?? user.email ?? 'Admin').toString(),
+        );
         factor = enrolled.id;
         secret = enrolled.totp!.secret;
+        totpQrSvg = extractTotpQrSvg(enrolled.totp!.qrCode);
+        totpUri = enrolled.totp!.uri;
       } else {
-        factor = factors.first.id;
+        factor = factorsResp.totp.first.id;
         secret = '';
+        totpQrSvg = '';
+        totpUri = '';
       }
       stage = 'mfa';
+      return;
+    }
+
+    bool requirePasskeySetup = false;
+    if (p['role'] == 'super_admin') {
+      try {
+        final pkFlag = await db
+            .from('profiles')
+            .select('require_passkey_setup')
+            .eq('id', user.id)
+            .single();
+        requirePasskeySetup = pkFlag['require_passkey_setup'] == true;
+      } catch (_) {
+        // Ignore if migration 202612120001 has not been applied yet.
+      }
+    }
+
+    if (requirePasskeySetup) {
+      if (passkeyLabelCtrl.text.trim().isEmpty) {
+        passkeyLabelCtrl.text =
+            '${(p['email'] ?? user.email ?? 'Super Admin')} Device';
+      }
+      secret = '';
+      totpQrSvg = '';
+      totpUri = '';
+      stage = 'passkey_setup';
       return;
     }
 
@@ -154,7 +237,92 @@ class _ConsoleState extends State<Console> {
       currentRoute = sessionState!.firstAllowedRoute();
     }
     secret = '';
+    totpQrSvg = '';
+    totpUri = '';
     stage = 'console';
+    _resetIdleTimer();
+  }
+
+  Future<void> _copySetupKey({String notice = 'Authenticator setup key copied to clipboard.'}) async {
+    if (secret.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: secret));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(notice)),
+    );
+  }
+
+  Future<void> _openAuthenticatorApp() async {
+    final uri = Uri.tryParse(totpUri);
+    if (uri == null) return;
+    try {
+      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!launched) {
+        await _copySetupKey(
+          notice:
+              'No authenticator app handler is registered for otpauth links on this device. Setup key copied—scan the QR code or paste the key.',
+        );
+      }
+    } catch (_) {
+      await _copySetupKey(
+        notice:
+            'Could not launch authenticator app directly. Setup key copied—scan the QR code or paste the key.',
+      );
+    }
+  }
+
+  Future<void> _enrollDevicePasskey() async {
+    if (!isWebAuthnPasskeySupported()) {
+      message =
+          'This browser context does not support WebAuthn passkeys (use HTTPS or localhost in a modern browser).';
+      return;
+    }
+
+    try {
+      final friendlyName = passkeyLabelCtrl.text.trim().isNotEmpty
+          ? passkeyLabelCtrl.text.trim()
+          : (email.text.trim().isNotEmpty
+              ? email.text.trim()
+              : (db.auth.currentUser?.email ?? 'Super Admin Passkey'));
+      // ignore: experimental_member_use
+      final registration = await db.auth.passkey.startRegistration(
+        friendlyName: friendlyName,
+      );
+      final credential =
+          await createWebAuthnPasskeyCredential(registration.options);
+      // ignore: experimental_member_use
+      final verified = await db.auth.passkey.verifyRegistration(
+        challengeId: registration.challengeId,
+        credential: credential,
+      );
+      await db.functions.invoke(
+        'manage-super-admins',
+        body: {
+          'action': 'confirm_passkey_setup',
+          'passkey_id': verified.id,
+        },
+      );
+      passkeyLabelCtrl.clear();
+      await refresh();
+    } catch (err) {
+      final raw = '$err'.toLowerCase();
+      if (raw.contains('notallowederror') || raw.contains('cancel')) {
+        message = 'Passkey setup was cancelled. Approve the browser passkey prompt to continue.';
+      } else if (err is AuthException) {
+        message = err.message;
+      } else if (err is FunctionException) {
+        final d = err.details;
+        message = (d is Map && d['error'] != null)
+            ? '${d['error']}'
+            : (err.reasonPhrase ?? 'Failed to verify passkey setup on server.');
+      } else if (raw.contains('404') || raw.contains('disabled')) {
+        message =
+            'Enable Passkeys in Supabase Dashboard → Authentication → Passkeys and deploy manage-super-admins.';
+      } else {
+        message =
+            'Could not register device passkey. Ensure Passkeys are enabled in Supabase Auth and browser WebAuthn is allowed.';
+      }
+    }
   }
 
   Widget _buildAuthStage() {
@@ -226,11 +394,21 @@ class _ConsoleState extends State<Console> {
                     ],
                     TextField(
                       controller: password,
-                      obscureText: true,
+                      obscureText: obscurePassword,
                       decoration: InputDecoration(
                         labelText: stage == 'invited'
                             ? 'Set Administrator Password'
                             : 'Password',
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscurePassword
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                          onPressed: () => setState(
+                            () => obscurePassword = !obscurePassword,
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 18),
@@ -239,10 +417,16 @@ class _ConsoleState extends State<Console> {
                           ? null
                           : () => run(() async {
                                 if (stage == 'invited') {
+                                  if (!isStrongAdminPassword(password.text)) {
+                                    message =
+                                        'Password must be at least 12 characters with uppercase, lowercase, number, and symbol.';
+                                    return;
+                                  }
                                   await db.auth.updateUser(
                                     UserAttributes(password: password.text),
                                   );
                                   await db.rpc('accept_admin_invitation');
+                                  _clearSensitiveMemory();
                                   await db.auth.signOut();
                                 } else {
                                   await db.auth.signInWithPassword(
@@ -309,15 +493,63 @@ class _ConsoleState extends State<Console> {
                     ),
                     const SizedBox(height: 8),
                     if (secret.isNotEmpty) ...[
+                      if (totpQrSvg.isNotEmpty) ...[
+                        Center(
+                          child: Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: CivilConnectColors.borderColor,
+                              ),
+                            ),
+                            child: SvgPicture.string(
+                              totpQrSvg,
+                              width: 176,
+                              height: 176,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Scan this QR code with Google Authenticator, Microsoft Authenticator, or another TOTP app.',
+                          textAlign: TextAlign.center,
+                          style: CivilConnectTypography.supporting(),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (totpUri.isNotEmpty) ...[
+                        OutlinedButton.icon(
+                          onPressed: busy ? null : _openAuthenticatorApp,
+                          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                          label: const Text('Add Directly to Authenticator'),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: CivilConnectColors.warningSurface,
                           borderRadius: BorderRadius.circular(14),
                         ),
-                        child: SelectableText(
-                          'Authenticator Setup Key:\n$secret',
-                          style: CivilConnectTypography.body(weight: FontWeight.w600),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: SelectableText(
+                                'Authenticator Setup Key:\n$secret',
+                                style: CivilConnectTypography.body(
+                                  weight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Copy Setup Key',
+                              icon: const Icon(Icons.copy_rounded, size: 18),
+                              onPressed: busy ? null : () => _copySetupKey(),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -343,6 +575,66 @@ class _ConsoleState extends State<Console> {
                                 await refresh();
                               }),
                       child: const Text('Verify MFA Session'),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              if (!await showSignOutConfirmationDialog(
+                                  context)) {
+                                return;
+                              }
+                              await run(() async {
+                                await db.auth.signOut();
+                                await refresh();
+                              });
+                            },
+                      child: const Text('Sign out'),
+                    ),
+                  ],
+                  if (stage == 'passkey_setup') ...[
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: CivilConnectColors.warningSurface,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(
+                            Icons.fingerprint_rounded,
+                            color: CivilConnectColors.carbonBlack,
+                            size: 24,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Add Device Passkey',
+                            style: CivilConnectTypography.cardTitle(),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'This new Super Admin account requires adding a device passkey (Windows Hello, Touch ID, Face ID, or security key) on first login.',
+                      style: CivilConnectTypography.body(),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: passkeyLabelCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Passkey Device Name',
+                        hintText: 'Work Laptop Windows Hello',
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: busy ? null : () => run(_enrollDevicePasskey),
+                      icon: const Icon(Icons.key_rounded, size: 18),
+                      label: const Text('Add Device Passkey'),
                     ),
                     const SizedBox(height: 8),
                     TextButton(
@@ -436,6 +728,8 @@ class _ConsoleState extends State<Console> {
         return const ReportsExportView();
       case AdminRoutes.administrators:
         return const Administrators();
+      case AdminRoutes.superAdmins:
+        return const ManageSuperAdminsView();
       case AdminRoutes.permissions:
         return const PermissionsMatrixView();
       case AdminRoutes.platformSettings:
@@ -509,7 +803,9 @@ class _ConsoleState extends State<Console> {
     final state = sessionState!;
     final isWide = MediaQuery.of(context).size.width >= 960;
 
-    return Scaffold(
+    return Listener(
+      onPointerDown: (_) => _resetIdleTimer(),
+      child: Scaffold(
       backgroundColor: CivilConnectColors.warmWhite,
       drawer: isWide
           ? null
@@ -547,6 +843,7 @@ class _ConsoleState extends State<Console> {
                       return;
                     }
                     await run(() async {
+                      _clearSensitiveMemory();
                       await db.auth.signOut();
                       await refresh();
                     });
@@ -575,6 +872,7 @@ class _ConsoleState extends State<Console> {
           ),
         ],
       ),
+    ),
     );
   }
 }

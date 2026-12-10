@@ -110,10 +110,13 @@ class _FinancialsViewState extends State<FinancialsView> {
         );
         setState(() => _future = _load());
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: CivilConnectColors.error, content: Text('$e')),
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Could not process refund.'),
+          ),
         );
       }
     }
@@ -178,10 +181,13 @@ class _FinancialsViewState extends State<FinancialsView> {
         'p_reason': reasonCtrl.text.trim(),
       });
       if (mounted) setState(() => _future = _load());
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: CivilConnectColors.error, content: Text('$e')),
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Could not apply dues adjustment.'),
+          ),
         );
       }
     }

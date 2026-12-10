@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:civilhand/core/civilconnect_tokens.dart';
+import '../admin_guard.dart';
 
 class SupportTicketsAdminView extends StatefulWidget {
   final bool canManage;
@@ -110,10 +111,13 @@ class _SupportTicketsAdminViewState extends State<SupportTicketsAdminView> {
         'p_resolution_notes': resNoteCtrl.text.trim(),
       });
       if (mounted) setState(() => _future = _load());
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: CivilConnectColors.error, content: Text('$e')),
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Could not update support ticket.'),
+          ),
         );
       }
     }
@@ -146,7 +150,7 @@ class _SupportTicketsAdminViewState extends State<SupportTicketsAdminView> {
                   return const Center(child: CircularProgressIndicator());
                 }
                 if (snap.hasError) {
-                  return Center(child: Text('Error: ${snap.error}'));
+                  return const Center(child: Text('Unable to load support tickets.'));
                 }
                 final rows = snap.data!;
                 if (rows.isEmpty) {
@@ -293,7 +297,7 @@ class _BannersAdminViewState extends State<BannersAdminView> {
                 if (snap.connectionState != ConnectionState.done) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                if (snap.hasError) return Center(child: Text('${snap.error}'));
+                if (snap.hasError) return const Center(child: Text('Unable to load banners.'));
                 final rows = snap.data!;
                 return ListView.builder(
                   itemCount: rows.length,
@@ -358,10 +362,13 @@ class _NotificationsBroadcastViewState extends State<NotificationsBroadcastView>
       );
       _titleCtrl.clear();
       _msgCtrl.clear();
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: CivilConnectColors.error, content: Text('$e')),
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Notification broadcast failed.'),
+          ),
         );
       }
     } finally {
@@ -446,7 +453,7 @@ class _ReportsExportViewState extends State<ReportsExportView> {
           if (snap.connectionState != ConnectionState.done) {
             return const Center(child: CircularProgressIndicator());
           }
-          if (snap.hasError) return Center(child: Text('${snap.error}'));
+          if (snap.hasError) return const Center(child: Text('Unable to load report data.'));
           final rows = snap.data!;
           final byStatus = <String, int>{};
           for (final r in rows) {
@@ -456,7 +463,13 @@ class _ReportsExportViewState extends State<ReportsExportView> {
           final csvBuffer = StringBuffer('booking_code,status,customer_id,labor_id,scheduled_at\n');
           for (final r in rows) {
             csvBuffer.writeln(
-              '${r['booking_code']},${r['status']},${r['customer_id']},${r['labor_id'] ?? ""},${r['scheduled_at']}',
+              [
+                sanitizeCsvCell(r['booking_code']),
+                sanitizeCsvCell(r['status']),
+                sanitizeCsvCell(r['customer_id']),
+                sanitizeCsvCell(r['labor_id']),
+                sanitizeCsvCell(r['scheduled_at']),
+              ].join(','),
             );
           }
 

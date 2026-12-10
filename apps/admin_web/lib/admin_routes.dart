@@ -39,6 +39,7 @@ class AdminRoutes {
   static const String notifications = '/notifications';
   static const String reports = '/reports';
   static const String administrators = '/administrators';
+  static const String superAdmins = '/super-admins';
   static const String permissions = '/permissions';
   static const String platformSettings = '/platform-settings';
   static const String auditLogs = '/audit-logs';
@@ -134,6 +135,14 @@ class AdminRoutes {
       section: 'Super Admin',
       icon: Icons.admin_panel_settings_outlined,
       requiredPermission: 'admins.manage',
+    ),
+    AdminNavItem(
+      route: superAdmins,
+      title: 'Manage Super Admins',
+      section: 'Super Admin',
+      icon: Icons.security_rounded,
+      requiredPermission: 'admins.manage',
+      superAdminOnly: true,
     ),
     AdminNavItem(
       route: permissions,

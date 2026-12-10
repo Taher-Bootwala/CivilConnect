@@ -41,7 +41,7 @@ class CloudinaryService {
       final json = jsonDecode(response.body) as Map<String, dynamic>;
       return json['secure_url'] as String;
     } else {
-      throw Exception('Cloudinary upload failed (${response.statusCode}): ${response.body}');
+      throw Exception('Media upload failed (${response.statusCode})');
     }
   }
 

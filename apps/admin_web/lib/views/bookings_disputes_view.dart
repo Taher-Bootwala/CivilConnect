@@ -74,10 +74,13 @@ class _BookingsDisputesViewState extends State<BookingsDisputesView> {
         'p_reason': reasonCtrl.text.trim(),
       });
       if (mounted) setState(() => _future = _load());
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: CivilConnectColors.error, content: Text('$e')),
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Could not cancel booking.'),
+          ),
         );
       }
     }
@@ -130,10 +133,13 @@ class _BookingsDisputesViewState extends State<BookingsDisputesView> {
         'reason': reasonCtrl.text.trim(),
       });
       if (mounted) setState(() => _future = _load());
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: CivilConnectColors.error, content: Text('$e')),
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Could not reassign booking.'),
+          ),
         );
       }
     }
@@ -211,10 +217,13 @@ class _BookingsDisputesViewState extends State<BookingsDisputesView> {
         ),
       );
       setState(() => _future = _load());
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: CivilConnectColors.error, content: Text('$e')),
+          const SnackBar(
+            backgroundColor: CivilConnectColors.error,
+            content: Text('Dispute resolution failed.'),
+          ),
         );
       }
     }

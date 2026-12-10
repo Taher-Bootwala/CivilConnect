@@ -39,6 +39,21 @@ app.*.symbols
 # Obfuscation related
 app.*.map.json
 
+# Environment secrets & release signing credentials
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+key.properties
+android/key.properties
+google-services.json
+GoogleService-Info.plist
+prod.json
+staging.json
+env.json
+hs_err_pid*.log
+
 # Android Studio will place build artifacts here
 /android/app/debug
 /android/app/profile
