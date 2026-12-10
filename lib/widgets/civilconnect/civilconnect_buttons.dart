@@ -11,6 +11,7 @@ class CivilConnectPrimaryButton extends StatelessWidget {
   final bool showArrow;
   final IconData? leadingIcon;
   final double height;
+  final double? borderRadius;
   final Color? backgroundColor;
   final Color? foregroundColor;
   final Color? arrowColor;
@@ -22,7 +23,8 @@ class CivilConnectPrimaryButton extends StatelessWidget {
     this.isLoading = false,
     this.showArrow = false,
     this.leadingIcon,
-    this.height = 58,
+    this.height = 54,
+    this.borderRadius,
     this.backgroundColor,
     this.foregroundColor,
     this.arrowColor,
@@ -52,17 +54,19 @@ class CivilConnectPrimaryButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           decoration: BoxDecoration(
             color: isEnabled ? bg : bg.withValues(alpha: 0.45),
-            borderRadius: BorderRadius.circular(CivilConnectRadius.primaryButton),
+            borderRadius: BorderRadius.circular(
+              borderRadius ?? CivilConnectRadius.authButton,
+            ),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (isLoading)
                 SizedBox(
-                  width: 22,
-                  height: 22,
+                  width: 20,
+                  height: 20,
                   child: CircularProgressIndicator(
-                    strokeWidth: 2.4,
+                    strokeWidth: 2.2,
                     color: fg == CivilConnectColors.pureWhite
                         ? CivilConnectColors.signatureYellow
                         : fg,
@@ -70,8 +74,8 @@ class CivilConnectPrimaryButton extends StatelessWidget {
                 )
               else ...[
                 if (leadingIcon != null) ...[
-                  Icon(leadingIcon, size: 20, color: fg),
-                  const SizedBox(width: 10),
+                  Icon(leadingIcon, size: 19, color: fg),
+                  const SizedBox(width: 8),
                 ],
                 Flexible(
                   child: FittedBox(
@@ -79,7 +83,7 @@ class CivilConnectPrimaryButton extends StatelessWidget {
                     child: Text(
                       label,
                       maxLines: 1,
-                      style: CivilConnectTypography.button(color: fg),
+                      style: CivilConnectTypography.authButton(color: fg),
                     ),
                   ),
                 ),
@@ -106,6 +110,7 @@ class CivilConnectSecondaryButton extends StatelessWidget {
   final bool isLoading;
   final IconData? leadingIcon;
   final double height;
+  final double? borderRadius;
   final Color? backgroundColor;
   final Color? foregroundColor;
   final Color? borderColor;
@@ -116,7 +121,8 @@ class CivilConnectSecondaryButton extends StatelessWidget {
     required this.onPressed,
     this.isLoading = false,
     this.leadingIcon,
-    this.height = 58,
+    this.height = 54,
+    this.borderRadius,
     this.backgroundColor,
     this.foregroundColor,
     this.borderColor,
@@ -125,7 +131,7 @@ class CivilConnectSecondaryButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bg = backgroundColor ?? CivilConnectColors.signatureYellow;
-    final fg = foregroundColor ?? CivilConnectColors.carbonBlack;
+    final fg = foregroundColor ?? CivilConnectColors.authPrimaryText;
     final isEnabled = onPressed != null && !isLoading;
 
     return Semantics(
@@ -145,10 +151,11 @@ class CivilConnectSecondaryButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           decoration: BoxDecoration(
             color: isEnabled ? bg : bg.withValues(alpha: 0.5),
-            borderRadius:
-                BorderRadius.circular(CivilConnectRadius.secondaryButton),
+            borderRadius: BorderRadius.circular(
+              borderRadius ?? CivilConnectRadius.authButton,
+            ),
             border: borderColor != null
-                ? Border.all(color: borderColor!, width: 1.5)
+                ? Border.all(color: borderColor!, width: 1.0)
                 : null,
           ),
           child: Row(
@@ -156,17 +163,17 @@ class CivilConnectSecondaryButton extends StatelessWidget {
             children: [
               if (isLoading)
                 SizedBox(
-                  width: 22,
-                  height: 22,
+                  width: 20,
+                  height: 20,
                   child: CircularProgressIndicator(
-                    strokeWidth: 2.4,
+                    strokeWidth: 2.2,
                     color: fg,
                   ),
                 )
               else ...[
                 if (leadingIcon != null) ...[
-                  Icon(leadingIcon, size: 20, color: fg),
-                  const SizedBox(width: 10),
+                  Icon(leadingIcon, size: 19, color: fg),
+                  const SizedBox(width: 8),
                 ],
                 Flexible(
                   child: FittedBox(
@@ -174,7 +181,7 @@ class CivilConnectSecondaryButton extends StatelessWidget {
                     child: Text(
                       label,
                       maxLines: 1,
-                      style: CivilConnectTypography.button(color: fg),
+                      style: CivilConnectTypography.authButton(color: fg),
                     ),
                   ),
                 ),

@@ -17,7 +17,7 @@ class CivilConnectAnimatedPressable extends StatefulWidget {
     required this.child,
     this.onTap,
     this.enabled = true,
-    this.pressedScale = 0.96,
+    this.pressedScale = 0.98,
     this.enableHaptics = true,
   });
 
@@ -63,7 +63,7 @@ class _CivilConnectAnimatedPressableState
       child: AnimatedScale(
         scale: (_isPressed && !reduceMotion) ? widget.pressedScale : 1.0,
         duration: duration,
-        curve: _isPressed ? Curves.easeOutCubic : Curves.easeOutBack,
+        curve: Curves.easeOutCubic,
         child: widget.child,
       ),
     );

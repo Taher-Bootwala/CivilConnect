@@ -94,14 +94,12 @@ class _CivilConnectTextFieldState extends State<CivilConnectTextField> {
     final Color borderColor = hasError
         ? CivilConnectColors.error
         : (_hasFocus
-            ? CivilConnectColors.carbonBlack
-            : CivilConnectColors.borderColor);
+            ? CivilConnectColors.authPrimaryText
+            : CivilConnectColors.authBorder);
 
     final Color bgColor = !widget.enabled
-        ? CivilConnectColors.lightNeutral
-        : (_hasFocus
-            ? CivilConnectColors.pureWhite
-            : CivilConnectColors.warmWhite);
+        ? CivilConnectColors.authNeutralSurface
+        : CivilConnectColors.authBackground;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -109,10 +107,10 @@ class _CivilConnectTextFieldState extends State<CivilConnectTextField> {
         if (widget.label.isNotEmpty) ...[
           Text(
             widget.label,
-            style: CivilConnectTypography.formLabel(
+            style: CivilConnectTypography.authLabel(
               color: hasError
                   ? CivilConnectColors.error
-                  : CivilConnectColors.carbonBlack,
+                  : CivilConnectColors.authPrimaryText,
             ),
           ),
           const SizedBox(height: 6),
@@ -120,25 +118,15 @@ class _CivilConnectTextFieldState extends State<CivilConnectTextField> {
         AnimatedContainer(
           duration: focusDuration,
           curve: Curves.easeOutCubic,
-          constraints: const BoxConstraints(minHeight: 56),
+          constraints: const BoxConstraints(minHeight: 52),
           decoration: BoxDecoration(
             color: bgColor,
             borderRadius:
-                BorderRadius.circular(CivilConnectRadius.inputField),
+                BorderRadius.circular(CivilConnectRadius.authField),
             border: Border.all(
               color: borderColor,
-              width: (_hasFocus || hasError) ? 2.0 : 1.2,
+              width: (_hasFocus || hasError) ? 1.5 : 1.0,
             ),
-            boxShadow: (_hasFocus && !hasError)
-                ? [
-                    BoxShadow(
-                      color: CivilConnectColors.signatureYellow
-                          .withValues(alpha: 0.45),
-                      blurRadius: 0,
-                      spreadRadius: 2.5,
-                    ),
-                  ]
-                : null,
           ),
           alignment: Alignment.center,
           child: TextField(
@@ -157,11 +145,10 @@ class _CivilConnectTextFieldState extends State<CivilConnectTextField> {
             autofillHints: widget.autofillHints,
             textInputAction: widget.textInputAction,
             style: widget.inputStyle ??
-                CivilConnectTypography.body(
+                CivilConnectTypography.authInput(
                   color: widget.enabled
-                      ? CivilConnectColors.carbonBlack
-                      : CivilConnectColors.secondaryText,
-                  weight: FontWeight.w500,
+                      ? CivilConnectColors.authPrimaryText
+                      : CivilConnectColors.authSecondaryText,
                 ),
             decoration: InputDecoration(
               counterText: '',
@@ -170,19 +157,18 @@ class _CivilConnectTextFieldState extends State<CivilConnectTextField> {
               focusedBorder: InputBorder.none,
               disabledBorder: InputBorder.none,
               isDense: false,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 16,
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: widget.customPrefix != null ? 12 : 16,
+                vertical: 15,
               ),
               hintText: widget.hintText,
-              hintStyle: CivilConnectTypography.body(
-                color: CivilConnectColors.secondaryText.withValues(alpha: 0.75),
-                weight: FontWeight.w400,
+              hintStyle: CivilConnectTypography.authInput(
+                color: CivilConnectColors.authPlaceholder,
               ),
               suffixText: widget.suffixText,
-              suffixStyle: CivilConnectTypography.supporting(
-                color: CivilConnectColors.secondaryText,
-                weight: FontWeight.w600,
+              suffixStyle: CivilConnectTypography.authSupporting(
+                color: CivilConnectColors.authSecondaryText,
+                weight: FontWeight.w500,
               ),
               prefixIcon: widget.customPrefix ??
                   (widget.prefixIcon != null
@@ -190,8 +176,8 @@ class _CivilConnectTextFieldState extends State<CivilConnectTextField> {
                           widget.prefixIcon,
                           size: 20,
                           color: _hasFocus
-                              ? CivilConnectColors.carbonBlack
-                              : CivilConnectColors.secondaryText,
+                              ? CivilConnectColors.authPrimaryText
+                              : CivilConnectColors.authSecondaryText,
                         )
                       : null),
               suffixIcon: widget.showVisibilityToggle

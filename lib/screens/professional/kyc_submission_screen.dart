@@ -69,32 +69,33 @@ class _KycSubmissionScreenState extends ConsumerState<KycSubmissionScreen> {
         showDialog(
           context: context,
           builder: (ctx) => AlertDialog(
-            backgroundColor: CivilConnectColors.pureWhite,
+            backgroundColor: CivilConnectColors.authBackground,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(22),
-              side: const BorderSide(
-                color: CivilConnectColors.carbonBlack,
-                width: 1.5,
-              ),
+              borderRadius: BorderRadius.circular(CivilConnectRadius.authDialog),
             ),
             title: Text(
-              'KYC Submitted Successfully!',
-              style: CivilConnectTypography.sectionHeading(),
+              'KYC submitted',
+              style: CivilConnectTypography.authSectionHeading(),
             ),
             content: Text(
               'Your government ID and banking details have been securely recorded. Our administration team reviews documents within 4 business hours.',
-              style: CivilConnectTypography.body(
-                color: CivilConnectColors.secondaryText,
-                size: 13.5,
-              ),
+              style: CivilConnectTypography.authSubtitle(),
             ),
             actions: [
               ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: CivilConnectColors.signatureYellow,
+                  foregroundColor: CivilConnectColors.authPrimaryText,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
                 onPressed: () {
                   Navigator.pop(ctx);
                   Navigator.pop(context);
                 },
-                child: const Text('Back to Dashboard'),
+                child: const Text('Done'),
               ),
             ],
           ),
@@ -116,10 +117,10 @@ class _KycSubmissionScreenState extends ConsumerState<KycSubmissionScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: CivilConnectColors.pureWhite,
+      backgroundColor: CivilConnectColors.authBackground,
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(22, 14, 22, 28),
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -127,31 +128,32 @@ class _KycSubmissionScreenState extends ConsumerState<KycSubmissionScreen> {
                 isProfessionalTheme: true,
                 showBackButton: true,
                 onBack: () => Navigator.of(context).pop(),
-                heading: 'KYC & Payout\nVerification.',
+                heading: 'Verify your identity',
                 subtitle:
                     'Submit government ID and bank settlement details securely.',
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 20),
 
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: CivilConnectColors.carbonBlack,
-                  borderRadius: BorderRadius.circular(CivilConnectRadius.card),
+                  color: CivilConnectColors.authNeutralSurface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: CivilConnectColors.authBorder),
                 ),
                 child: Row(
                   children: [
                     const Icon(
                       Icons.verified_user_outlined,
-                      color: CivilConnectColors.signatureYellow,
+                      color: CivilConnectColors.authPrimaryText,
+                      size: 20,
                     ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        'Verified workers receive 3x more bookings and automatic instant payouts.',
-                        style: CivilConnectTypography.supporting(
-                          color: CivilConnectColors.pureWhite,
-                          weight: FontWeight.w600,
+                        'Verified professionals receive priority bookings and direct payouts.',
+                        style: CivilConnectTypography.authSupporting(
+                          color: CivilConnectColors.authPrimaryText,
                           size: 12.5,
                         ),
                       ),
@@ -159,47 +161,46 @@ class _KycSubmissionScreenState extends ConsumerState<KycSubmissionScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 20),
 
               Text(
-                'Select Government Identity Document',
-                style: CivilConnectTypography.formLabel(),
+                'Document type',
+                style: CivilConnectTypography.authLabel(),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _docTypeChip('Aadhaar Card', 'aadhaar'),
-                  _docTypeChip('PAN Card', 'pan'),
-                  _docTypeChip('Driving License', 'driving_license'),
+                  _docTypeChip('Aadhaar card', 'aadhaar'),
+                  _docTypeChip('PAN card', 'pan'),
+                  _docTypeChip('Driving license', 'driving_license'),
                 ],
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
 
               CivilConnectTextField(
                 controller: _idNumberController,
                 label: _idType == 'aadhaar'
-                    ? 'Aadhaar Number (12 digits)'
+                    ? 'Aadhaar number (12 digits)'
                     : (_idType == 'pan'
-                        ? 'PAN Number (10 alphanumeric)'
-                        : 'Driving License Number'),
+                        ? 'PAN number (10 alphanumeric)'
+                        : 'Driving license number'),
                 hintText:
                     _idType == 'aadhaar' ? 'XXXX-XXXX-1234' : 'ABCDE1234F',
-                prefixIcon: Icons.badge_outlined,
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
 
               Text(
-                'Upload Document Photos',
-                style: CivilConnectTypography.formLabel(),
+                'Upload document photos',
+                style: CivilConnectTypography.authLabel(),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   Expanded(
                     child: _uploadBox(
-                      label: 'Document Front',
+                      label: 'Document front',
                       isUploaded: _isFrontUploaded,
                       onTap: () => setState(() => _isFrontUploaded = true),
                     ),
@@ -207,7 +208,7 @@ class _KycSubmissionScreenState extends ConsumerState<KycSubmissionScreen> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: _uploadBox(
-                      label: 'Document Back',
+                      label: 'Document back',
                       isUploaded: _isBackUploaded,
                       onTap: () => setState(() => _isBackUploaded = true),
                     ),
@@ -217,45 +218,43 @@ class _KycSubmissionScreenState extends ConsumerState<KycSubmissionScreen> {
               const SizedBox(height: 24),
 
               Text(
-                'Payout & Banking Information',
-                style: CivilConnectTypography.sectionHeading(),
+                'Payout & banking details',
+                style: CivilConnectTypography.authSectionHeading(),
               ),
               const SizedBox(height: 4),
               Text(
-                'Used for remitting your completed online booking earnings',
-                style: CivilConnectTypography.supporting(size: 12.5),
+                'Used for remitting your completed online booking earnings.',
+                style: CivilConnectTypography.authSupporting(size: 12.5),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
 
               CivilConnectTextField(
                 controller: _bankAccountController,
-                label: 'Bank Account Number',
-                hintText: 'e.g. 5010023491823',
+                label: 'Bank account number',
+                hintText: '5010023491823',
                 keyboardType: TextInputType.number,
-                prefixIcon: Icons.account_balance_outlined,
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
 
               CivilConnectTextField(
                 controller: _bankIfscController,
-                label: 'Bank IFSC Code',
-                hintText: 'e.g. HDFC0001234',
+                label: 'Bank IFSC code',
+                hintText: 'HDFC0001234',
                 textCapitalization: TextCapitalization.characters,
-                prefixIcon: Icons.confirmation_number_outlined,
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
 
               CivilConnectTextField(
                 controller: _upiController,
-                label: 'UPI ID (Optional for Instant Payouts)',
-                hintText: 'e.g. ramesh@okaxis',
-                prefixIcon: Icons.qr_code_rounded,
+                label: 'UPI ID (optional)',
+                hintText: 'name@okaxis',
               ),
-              const SizedBox(height: 26),
+              const SizedBox(height: 24),
 
               CivilConnectPrimaryButton(
-                label: 'Submit KYC Application',
-                showArrow: true,
+                label: 'Continue',
+                backgroundColor: CivilConnectColors.signatureYellow,
+                foregroundColor: CivilConnectColors.authPrimaryText,
                 isLoading: _isSubmitting,
                 onPressed: _submitKyc,
               ),
@@ -274,22 +273,23 @@ class _KycSubmissionScreenState extends ConsumerState<KycSubmissionScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
           color: isSelected
-              ? CivilConnectColors.signatureYellow
-              : CivilConnectColors.warmWhite,
-          borderRadius: BorderRadius.circular(CivilConnectRadius.chip),
+              ? CivilConnectColors.authSelectedBackground
+              : CivilConnectColors.authBackground,
+          borderRadius: BorderRadius.circular(CivilConnectRadius.authChip),
           border: Border.all(
             color: isSelected
-                ? CivilConnectColors.carbonBlack
-                : CivilConnectColors.borderColor,
-            width: isSelected ? 1.8 : 1.1,
+                ? CivilConnectColors.signatureYellow
+                : CivilConnectColors.authBorder,
+            width: 1.0,
           ),
         ),
         child: Text(
           label,
-          style: CivilConnectTypography.supporting(
-            color: CivilConnectColors.carbonBlack,
-            weight: isSelected ? FontWeight.w700 : FontWeight.w600,
-            size: 12.5,
+          style: CivilConnectTypography.authLabel(
+            color: CivilConnectColors.authPrimaryText,
+          ).copyWith(
+            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+            fontSize: 13,
           ),
         ),
       ),
@@ -304,17 +304,17 @@ class _KycSubmissionScreenState extends ConsumerState<KycSubmissionScreen> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 112,
+        height: 104,
         decoration: BoxDecoration(
           color: isUploaded
               ? CivilConnectColors.successSurface
-              : CivilConnectColors.warmWhite,
-          borderRadius: BorderRadius.circular(CivilConnectRadius.card),
+              : CivilConnectColors.authBackground,
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: isUploaded
                 ? CivilConnectColors.success
-                : CivilConnectColors.borderColor,
-            width: isUploaded ? 1.8 : 1.2,
+                : CivilConnectColors.authBorder,
+            width: 1.0,
           ),
         ),
         child: Column(
@@ -326,24 +326,22 @@ class _KycSubmissionScreenState extends ConsumerState<KycSubmissionScreen> {
                   : Icons.cloud_upload_outlined,
               color: isUploaded
                   ? CivilConnectColors.success
-                  : CivilConnectColors.carbonBlack,
-              size: 28,
+                  : CivilConnectColors.authSecondaryText,
+              size: 24,
             ),
             const SizedBox(height: 6),
             Text(
-              isUploaded ? 'Uploaded ✓' : label,
-              style: CivilConnectTypography.supporting(
+              isUploaded ? 'Uploaded' : label,
+              style: CivilConnectTypography.authLabel(
                 color: isUploaded
                     ? CivilConnectColors.success
-                    : CivilConnectColors.carbonBlack,
-                weight: FontWeight.w700,
-                size: 12.5,
-              ),
+                    : CivilConnectColors.authPrimaryText,
+              ).copyWith(fontSize: 12.5),
             ),
             if (!isUploaded)
               Text(
                 'Tap to attach',
-                style: CivilConnectTypography.supporting(size: 11),
+                style: CivilConnectTypography.authSupporting(size: 11.5),
               ),
           ],
         ),

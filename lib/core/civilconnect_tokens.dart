@@ -1,10 +1,10 @@
 // CivilConnect Centralized Design Tokens
-// Design Language: Bold Editorial Minimalism with Industrial Pop
+// Refined Functional Minimalism for Auth & Preserved Brand Tokens
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// Primary, Secondary Expressive, and Semantic Palette
+/// Primary, Minimalist Auth, Secondary Expressive, and Semantic Palette
 class CivilConnectColors {
   CivilConnectColors._();
 
@@ -16,6 +16,15 @@ class CivilConnectColors {
   static const Color lightNeutral = Color(0xFFEDEDE9);
   static const Color secondaryText = Color(0xFF707070);
   static const Color borderColor = Color(0xFFDEDEDE);
+
+  // Refined Minimalist Auth Tokens
+  static const Color authBackground = Color(0xFFFFFFFF);
+  static const Color authPrimaryText = Color(0xFF171717);
+  static const Color authSecondaryText = Color(0xFF737373);
+  static const Color authPlaceholder = Color(0xFF999999);
+  static const Color authNeutralSurface = Color(0xFFF5F5F5);
+  static const Color authBorder = Color(0xFFE0E0E0);
+  static const Color authSelectedBackground = Color(0xFFFFF8D9);
 
   // Secondary Expressive Colours (used selectively for banners, illustrations, accents)
   static const Color softSkyBlue = Color(0xFFD9E8FC);
@@ -118,6 +127,76 @@ class CivilConnectTypography {
         height: 1.4,
         color: color,
       );
+
+  // Refined Functional Minimalism Auth Typography (Inter)
+  static TextStyle authHeading({Color color = CivilConnectColors.authPrimaryText}) =>
+      GoogleFonts.inter(
+        fontSize: 27,
+        fontWeight: FontWeight.w600,
+        height: 1.2,
+        letterSpacing: -0.4,
+        color: color,
+      );
+
+  static TextStyle authSubtitle({Color color = CivilConnectColors.authSecondaryText}) =>
+      GoogleFonts.inter(
+        fontSize: 14,
+        fontWeight: FontWeight.w400,
+        height: 1.45,
+        color: color,
+      );
+
+  static TextStyle authSectionHeading({Color color = CivilConnectColors.authPrimaryText}) =>
+      GoogleFonts.inter(
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+        height: 1.3,
+        letterSpacing: -0.15,
+        color: color,
+      );
+
+  static TextStyle authLabel({Color color = CivilConnectColors.authPrimaryText}) =>
+      GoogleFonts.inter(
+        fontSize: 13.5,
+        fontWeight: FontWeight.w500,
+        height: 1.35,
+        color: color,
+      );
+
+  static TextStyle authInput({
+    Color color = CivilConnectColors.authPrimaryText,
+    FontWeight weight = FontWeight.w400,
+    double size = 15.5,
+  }) =>
+      GoogleFonts.inter(
+        fontSize: size,
+        fontWeight: weight,
+        height: 1.4,
+        color: color,
+      );
+
+  static TextStyle authButton({
+    Color color = CivilConnectColors.authPrimaryText,
+    double size = 15,
+  }) =>
+      GoogleFonts.inter(
+        fontSize: size,
+        fontWeight: FontWeight.w600,
+        height: 1.2,
+        color: color,
+      );
+
+  static TextStyle authSupporting({
+    Color color = CivilConnectColors.authSecondaryText,
+    FontWeight weight = FontWeight.w400,
+    double size = 12.5,
+  }) =>
+      GoogleFonts.inter(
+        fontSize: size,
+        fontWeight: weight,
+        height: 1.4,
+        color: color,
+      );
 }
 
 /// Consistent Spacing Scale
@@ -146,8 +225,16 @@ class CivilConnectRadius {
   static const double onboardingBanner = 28.0;
   static const double bottomSheetTop = 30.0;
   static const double smallIcon = 12.0;
-  static const double otpBox = 14.0;
+  static const double otpBox = 12.0;
   static const double chip = 100.0;
+
+  // Minimalist Auth Corner Radius Tokens
+  static const double authField = 12.0;
+  static const double authButton = 12.0;
+  static const double authSegmented = 12.0;
+  static const double authChip = 10.0;
+  static const double authDialog = 20.0;
+  static const double authBottomSheet = 24.0;
 }
 
 /// Animation Timing & Curve Specifications
@@ -157,14 +244,15 @@ class CivilConnectDurations {
   static const Duration bannerAutoAdvance = Duration(seconds: 5);
   static const Duration bannerTransition = Duration(milliseconds: 520);
   static const Curve bannerCurve = Cubic(0.22, 1.0, 0.36, 1.0);
-  static const Duration buttonPress = Duration(milliseconds: 120);
-  static const Duration buttonRelease = Duration(milliseconds: 180);
-  static const Duration roleSelection = Duration(milliseconds: 220);
-  static const Duration inputFocus = Duration(milliseconds: 180);
-  static const Duration screenNavigation = Duration(milliseconds: 300);
-  static const Duration illustrationEntrance = Duration(milliseconds: 450);
-  static const Duration successfulVerification = Duration(milliseconds: 600);
-  static const Duration invalidOtpShake = Duration(milliseconds: 250);
+  static const Duration buttonPress = Duration(milliseconds: 130);
+  static const Duration buttonRelease = Duration(milliseconds: 140);
+  static const Duration roleSelection = Duration(milliseconds: 200);
+  static const Duration inputFocus = Duration(milliseconds: 150);
+  static const Duration stepTransition = Duration(milliseconds: 220);
+  static const Duration screenNavigation = Duration(milliseconds: 250);
+  static const Duration illustrationEntrance = Duration(milliseconds: 350);
+  static const Duration successfulVerification = Duration(milliseconds: 550);
+  static const Duration invalidOtpShake = Duration(milliseconds: 220);
 }
 
 /// Reduced-motion accessibility helper

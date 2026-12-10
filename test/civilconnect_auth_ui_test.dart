@@ -167,40 +167,42 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('Good to have\nyou back.'), findsOneWidget);
-    expect(find.text('Create Account'), findsNothing);
+    expect(find.text('Welcome back'), findsOneWidget);
     expect(find.text('Customer'), findsOneWidget);
     expect(find.text('Professional'), findsOneWidget);
-    expect(find.text('Sign in with Google'), findsOneWidget);
-    expect(find.text('Registered Mobile Number'), findsOneWidget);
+    expect(find.text('Continue with Google'), findsOneWidget);
+    expect(find.text('Mobile number'), findsOneWidget);
 
     // Switch role to Professional inside Sign In
     await tester.tap(find.text('Professional'));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Professional Console Sign In'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Provide services and earn through CivilConnect.'),
+      findsOneWidget,
+    );
 
     // Switch to Create Account inside the same screen
-    final createLink = find.text('Create an account.').last;
+    final createLink = find.text('Create account').last;
     await tester.ensureVisible(createLink);
     await tester.pump();
     await tester.tap(createLink);
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Aadhaar & Google Verification'), findsOneWidget);
-    expect(find.text('Start Professional Registration →'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('Professional onboarding'), findsOneWidget);
+    expect(find.text('Continue'), findsOneWidget);
 
     // Switch back to Customer in Create Account -> Step 1 shows Personal & Google Quick Fill
     await tester.tap(find.text('Customer'));
-    await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('STEP 1 OF 4'), findsOneWidget);
-    expect(find.text('Quick Fill with Google'), findsOneWidget);
-    expect(find.text('First Name'), findsOneWidget);
-    expect(find.text('Last Name'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('Step 1 of 4'), findsOneWidget);
+    expect(find.text('Quick fill with Google'), findsOneWidget);
+    expect(find.text('First name'), findsOneWidget);
+    expect(find.text('Last name'), findsOneWidget);
     expect(find.text('Gender'), findsOneWidget);
-    expect(find.text('Date of Birth (DOB)'), findsOneWidget);
-    expect(find.text('Age (Years)'), findsOneWidget);
-    expect(find.text('Next: Phone & Email'), findsOneWidget);
+    expect(find.text('Date of birth'), findsOneWidget);
+    expect(find.text('Age'), findsOneWidget);
+    expect(find.text('Continue'), findsOneWidget);
     // Step 2 & Step 3 fields are hidden until proceeding
-    expect(find.text('Account Password'), findsNothing);
+    expect(find.text('Password'), findsNothing);
   });
 
   testWidgets(
@@ -230,12 +232,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     // Step 1: Enter First Name, Last Name, Gender, DOB & Age
-    expect(find.text('STEP 1 OF 4'), findsOneWidget);
+    expect(find.text('Step 1 of 4'), findsOneWidget);
     await tester.enterText(find.byType(TextField).at(0), 'Amit');
     await tester.enterText(find.byType(TextField).at(1), 'Shah');
 
     // Pick DOB via DatePicker
-    final dobBtn = find.byIcon(Icons.edit_calendar_rounded);
+    final dobBtn = find.byIcon(Icons.calendar_today_outlined);
     await tester.ensureVisible(dobBtn);
     await tester.pump();
     await tester.tap(dobBtn);
@@ -243,18 +245,18 @@ void main() {
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
 
-    final nextStep1 = find.text('Next: Phone & Email');
+    final nextStep1 = find.text('Continue');
     await tester.ensureVisible(nextStep1);
     await tester.pump();
     await tester.tap(nextStep1);
     await tester.pumpAndSettle();
 
     // Step 2: Phone & Email + Verification controls + Back button
-    expect(find.text('STEP 2 OF 4'), findsOneWidget);
-    expect(find.text('Mobile Number'), findsOneWidget);
+    expect(find.text('Step 2 of 4'), findsOneWidget);
+    expect(find.text('Mobile number'), findsOneWidget);
     expect(find.text('Generate OTP'), findsOneWidget);
-    expect(find.text('Email Address'), findsOneWidget);
-    expect(find.text('Verify Email with Google'), findsOneWidget);
+    expect(find.text('Email address'), findsOneWidget);
+    expect(find.text('Verify email with Google'), findsOneWidget);
     expect(find.text('Back'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).at(0), '9876543210');
@@ -266,24 +268,27 @@ void main() {
     await tester.pump();
     await tester.tap(backBtn);
     await tester.pumpAndSettle();
-    expect(find.text('STEP 1 OF 4'), findsOneWidget);
-    expect(find.text('Amit'), findsOneWidget);
+    expect(find.text('Step 1 of 4'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField).at(0)).controller?.text,
+      'Amit',
+    );
 
     // Go forward again to Step 2 -> data preserved -> go to Step 3
-    final nextAgain = find.text('Next: Phone & Email');
+    final nextAgain = find.text('Continue');
     await tester.ensureVisible(nextAgain);
     await tester.pump();
     await tester.tap(nextAgain);
     await tester.pumpAndSettle();
     expect(find.text('9876543210'), findsOneWidget);
 
-    // Attempting Next WITHOUT verifying OTP must stay on Step 2
-    final nextStep2 = find.text('Next: Password');
+    // Attempting Continue WITHOUT verifying OTP must stay on Step 2
+    final nextStep2 = find.text('Continue');
     await tester.ensureVisible(nextStep2);
     await tester.pump();
     await tester.tap(nextStep2);
     await tester.pumpAndSettle();
-    expect(find.text('STEP 2 OF 4'), findsOneWidget);
+    expect(find.text('Step 2 of 4'), findsOneWidget);
     expect(
       find.text('Please verify your mobile number with OTP before continuing.'),
       findsOneWidget,
@@ -308,9 +313,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(nextStep2);
     await tester.pumpAndSettle();
-    expect(find.text('STEP 2 OF 4'), findsOneWidget);
+    expect(find.text('Step 2 of 4'), findsOneWidget);
 
-    // Enter VALID OTP -> Confirm -> Next: Password advances to Step 3
+    // Enter VALID OTP -> Confirm -> Continue advances to Step 3
     await tester.enterText(find.byType(TextField).at(1), '123456');
     await tester.ensureVisible(confirmOtpBtn);
     await tester.pump();
@@ -322,31 +327,32 @@ void main() {
     await tester.tap(nextStep2);
     await tester.pumpAndSettle();
 
-    // Step 3: Password & Confirm Password + Back + Next: Choose Location
-    expect(find.text('STEP 3 OF 4'), findsOneWidget);
-    expect(find.text('Account Password'), findsOneWidget);
-    expect(find.text('Confirm Password'), findsOneWidget);
+    // Step 3: Password & Confirm Password + Back + Continue
+    expect(find.text('Step 3 of 4'), findsOneWidget);
+    expect(find.text('Password'), findsOneWidget);
+    expect(find.text('Confirm password'), findsOneWidget);
     expect(find.text('Back'), findsOneWidget);
-    expect(find.text('Next: Choose Location'), findsOneWidget);
+    expect(find.text('Continue'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).at(0), 'secret123');
     await tester.enterText(find.byType(TextField).at(1), 'secret123');
 
-    final nextStep3 = find.text('Next: Choose Location');
+    final nextStep3 = find.text('Continue');
     await tester.ensureVisible(nextStep3);
     await tester.pump();
     await tester.tap(nextStep3);
     await tester.pumpAndSettle();
 
-    // Step 4: Choose Location + State, City, Pincode + GPS button + Back + Create Account & Get Started
-    expect(find.text('STEP 4 OF 4'), findsOneWidget);
-    expect(find.text('Choose Location'), findsNWidgets(2)); // Step bar + field label
-    expect(find.text('Use Current GPS Location'), findsOneWidget);
+    // Step 4: Location + State, City, Pincode + GPS button + Back + Create account
+    expect(find.text('Step 4 of 4'), findsOneWidget);
+    expect(find.text('Choose location'), findsOneWidget);
+    expect(find.text('Street or area'), findsOneWidget);
+    expect(find.text('Use current GPS location'), findsOneWidget);
     expect(find.text('State'), findsOneWidget);
     expect(find.text('City'), findsOneWidget);
     expect(find.text('Pincode'), findsOneWidget);
     expect(find.text('Back'), findsOneWidget);
-    expect(find.text('Create Account & Get Started'), findsOneWidget);
+    expect(find.text('Create account'), findsOneWidget);
 
     // Quick Select Area sets area, State (Gujarat), City (Ahmedabad), and Pincode (380009)
     final navrangpuraChip = find.text('Navrangpura, Ahmedabad');
@@ -356,7 +362,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Gujarat'), findsOneWidget);
     expect(find.text('Ahmedabad'), findsOneWidget);
-    expect(find.text('380009'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField).at(1)).controller?.text,
+      '380009',
+    );
 
     // Back from Step 4 returns to Step 3 with password preserved
     ScaffoldMessenger.of(
@@ -368,7 +377,7 @@ void main() {
     await tester.pump();
     await tester.tap(backFromStep4);
     await tester.pumpAndSettle();
-    expect(find.text('STEP 3 OF 4'), findsOneWidget);
+    expect(find.text('Step 3 of 4'), findsOneWidget);
   });
 
   testWidgets(
@@ -384,11 +393,11 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('STEP 1 OF 4'), findsOneWidget);
-    expect(find.text('Personal & Account'), findsOneWidget);
+    expect(find.text('Step 1 of 4'), findsOneWidget);
+    expect(find.text('Personal details'), findsNWidgets(2));
     expect(find.text('Generate OTP'), findsOneWidget);
-    expect(find.text('Continue with Google'), findsOneWidget);
-    expect(find.text('Next: Select Skills & Experience'), findsOneWidget);
+    expect(find.text('Quick fill with Google'), findsOneWidget);
+    expect(find.text('Continue'), findsOneWidget);
   });
 
   testWidgets(
@@ -405,7 +414,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(find.text('CivilConnect'), findsOneWidget);
-    expect(find.text('Choose Your Account Type'), findsOneWidget);
+    expect(find.text('Account type'), findsOneWidget);
     expect(find.text('Customer'), findsOneWidget);
     expect(find.text('Professional'), findsOneWidget);
   });
@@ -473,7 +482,7 @@ void main() {
     // Fill Step 1 and advance
     await tester.enterText(find.byType(TextField).at(0), 'Test');
     await tester.enterText(find.byType(TextField).at(1), 'User');
-    final dobBtn = find.byIcon(Icons.edit_calendar_rounded);
+    final dobBtn = find.byIcon(Icons.calendar_today_outlined);
     await tester.ensureVisible(dobBtn);
     await tester.pump();
     await tester.tap(dobBtn);
@@ -481,7 +490,7 @@ void main() {
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
 
-    final nextStep1 = find.text('Next: Phone & Email');
+    final nextStep1 = find.text('Continue');
     await tester.ensureVisible(nextStep1);
     await tester.pump();
     await tester.tap(nextStep1);
@@ -491,13 +500,13 @@ void main() {
     await tester.enterText(find.byType(TextField).at(0), '9876543210');
     await tester.enterText(find.byType(TextField).at(1), 'existing.user@gmail.com');
 
-    // Attempting Next WITHOUT verifying OTP must stay on Step 2
-    final nextStep2 = find.text('Next: Password');
+    // Attempting Continue WITHOUT verifying OTP must stay on Step 2
+    final nextStep2 = find.text('Continue');
     await tester.ensureVisible(nextStep2);
     await tester.pump();
     await tester.tap(nextStep2);
     await tester.pumpAndSettle();
-    expect(find.text('STEP 2 OF 4'), findsOneWidget);
+    expect(find.text('Step 2 of 4'), findsOneWidget);
     expect(
       find.text('Please verify your mobile number with OTP before continuing.'),
       findsOneWidget,
@@ -522,9 +531,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(nextStep2);
     await tester.pumpAndSettle();
-    expect(find.text('STEP 2 OF 4'), findsOneWidget);
+    expect(find.text('Step 2 of 4'), findsOneWidget);
 
-    // Enter VALID OTP -> Confirm -> Next: Password advances to Step 3
+    // Enter VALID OTP -> Confirm -> Continue triggers duplicate check on Step 2
     await tester.enterText(find.byType(TextField).at(1), '123456');
     await tester.ensureVisible(confirmOtpBtn);
     await tester.pump();
@@ -536,8 +545,8 @@ void main() {
     await tester.tap(nextStep2);
     await tester.pumpAndSettle();
 
-    expect(find.text('STEP 2 OF 4'), findsOneWidget);
+    expect(find.text('Step 2 of 4'), findsOneWidget);
     expect(find.text('Account already exists'), findsOneWidget);
-    expect(find.text('Go to Sign In'), findsOneWidget);
+    expect(find.text('Go to sign in'), findsOneWidget);
   });
 }

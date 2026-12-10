@@ -117,7 +117,7 @@ class CivilConnectProgressIndicator extends StatelessWidget {
   }
 }
 
-/// Segmented step indicator for multi-step Professional / progressive registration
+/// Clean linear step progress indicator for multi-step registration
 class CivilConnectStepProgressBar extends StatelessWidget {
   final int currentStep; // 1-based
   final int totalSteps;
@@ -134,8 +134,9 @@ class CivilConnectStepProgressBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final duration = CivilConnectMotion.effectiveDuration(
       context,
-      CivilConnectDurations.roleSelection,
+      CivilConnectDurations.stepTransition,
     );
+    final fraction = (currentStep / totalSteps).clamp(0.0, 1.0);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -143,69 +144,48 @@ class CivilConnectStepProgressBar extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: CivilConnectColors.signatureYellow,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: CivilConnectColors.carbonBlack,
-                  width: 1.2,
-                ),
-              ),
-              child: Text(
-                'STEP $currentStep OF $totalSteps',
-                style: CivilConnectTypography.supporting(
-                  color: CivilConnectColors.carbonBlack,
-                  weight: FontWeight.w800,
-                  size: 11,
-                ),
+            Text(
+              'Step $currentStep of $totalSteps',
+              style: CivilConnectTypography.authSupporting(
+                color: CivilConnectColors.authSecondaryText,
+                weight: FontWeight.w500,
+                size: 12.5,
               ),
             ),
             Flexible(
               child: Text(
                 stepTitle,
                 overflow: TextOverflow.ellipsis,
-                style: CivilConnectTypography.supporting(
-                  color: CivilConnectColors.carbonBlack,
-                  weight: FontWeight.w700,
+                style: CivilConnectTypography.authSupporting(
+                  color: CivilConnectColors.authPrimaryText,
+                  weight: FontWeight.w500,
                   size: 12.5,
                 ),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        Row(
-          children: List.generate(totalSteps, (index) {
-            final stepNum = index + 1;
-            final isDone = stepNum < currentStep;
-            final isActive = stepNum == currentStep;
-            return Expanded(
-              child: Padding(
-                padding: EdgeInsets.only(right: index == totalSteps - 1 ? 0 : 6),
-                child: AnimatedContainer(
-                  duration: duration,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: isDone
-                        ? CivilConnectColors.carbonBlack
-                        : (isActive
-                            ? CivilConnectColors.signatureYellow
-                            : CivilConnectColors.lightNeutral),
-                    borderRadius:
-                        BorderRadius.circular(CivilConnectRadius.chip),
-                    border: isActive
-                        ? Border.all(
-                            color: CivilConnectColors.carbonBlack,
-                            width: 1.2,
-                          )
-                        : null,
-                  ),
-                ),
+        const SizedBox(height: 8),
+        Container(
+          width: double.infinity,
+          height: 4,
+          decoration: BoxDecoration(
+            color: CivilConnectColors.authNeutralSurface,
+            borderRadius: BorderRadius.circular(CivilConnectRadius.chip),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: AnimatedFractionallySizedBox(
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.centerLeft,
+            widthFactor: fraction,
+            child: Container(
+              decoration: BoxDecoration(
+                color: CivilConnectColors.signatureYellow,
+                borderRadius: BorderRadius.circular(CivilConnectRadius.chip),
               ),
-            );
-          }),
+            ),
+          ),
         ),
       ],
     );

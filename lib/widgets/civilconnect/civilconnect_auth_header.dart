@@ -1,10 +1,9 @@
-// CivilConnect Compact Brand & Editorial Auth Header
+// CivilConnect Minimalist Auth Header & Brand Mark
 
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/civilconnect_tokens.dart';
-import 'civilconnect_animated_pressable.dart';
 
 class CivilConnectBrandRow extends StatelessWidget {
   final bool darkAccent;
@@ -18,8 +17,8 @@ class CivilConnectBrandRow extends StatelessWidget {
       children: [
         SvgPicture.asset(
           'assets/illustrations/civilconnect_mark.svg',
-          width: 30,
-          height: 30,
+          width: 26,
+          height: 26,
         ),
         const SizedBox(width: 8),
         Flexible(
@@ -29,31 +28,23 @@ class CivilConnectBrandRow extends StatelessWidget {
             child: Text(
               'CivilConnect',
               maxLines: 1,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.5,
-                color: CivilConnectColors.carbonBlack,
+              style: GoogleFonts.inter(
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.3,
+                color: CivilConnectColors.authPrimaryText,
               ),
             ),
           ),
         ),
         if (darkAccent) ...[
           const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: CivilConnectColors.carbonBlack,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              'PRO',
-              style: GoogleFonts.inter(
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.8,
-                color: CivilConnectColors.signatureYellow,
-              ),
+          Text(
+            'Pro',
+            style: CivilConnectTypography.authSupporting(
+              color: CivilConnectColors.authSecondaryText,
+              weight: FontWeight.w600,
+              size: 12.5,
             ),
           ),
         ],
@@ -85,85 +76,44 @@ class CivilConnectAuthHeader extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Expanded(
-              child: Row(
-                children: [
-                  if (showBackButton && onBack != null) ...[
-                    Semantics(
-                      button: true,
-                      label: 'Go back',
-                      child: CivilConnectAnimatedPressable(
-                        onTap: onBack,
-                        child: Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: CivilConnectColors.warmWhite,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: CivilConnectColors.borderColor,
-                              width: 1.2,
-                            ),
-                          ),
-                          child: const Icon(
-                            Icons.arrow_back_rounded,
-                            size: 20,
-                            color: CivilConnectColors.carbonBlack,
-                          ),
-                        ),
-                      ),
+        SizedBox(
+          height: 40,
+          child: Row(
+            children: [
+              if (showBackButton && onBack != null) ...[
+                Semantics(
+                  button: true,
+                  label: 'Go back',
+                  child: IconButton(
+                    onPressed: onBack,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(
+                      Icons.arrow_back_rounded,
+                      size: 22,
+                      color: CivilConnectColors.authPrimaryText,
                     ),
-                    const SizedBox(width: 12),
-                  ],
-                  Flexible(
-                    child: CivilConnectBrandRow(darkAccent: isProfessionalTheme),
                   ),
-                ],
+                ),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: CivilConnectBrandRow(darkAccent: isProfessionalTheme),
               ),
-            ),
-            ?trailing,
-          ],
+              ?trailing,
+            ],
+          ),
         ),
         const SizedBox(height: 18),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 5,
-              height: 36,
-              margin: const EdgeInsets.only(top: 3, right: 12),
-              decoration: BoxDecoration(
-                color: CivilConnectColors.signatureYellow,
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(
-                  color: CivilConnectColors.carbonBlack,
-                  width: 1,
-                ),
-              ),
-            ),
-            Expanded(
-              child: Text(
-                heading,
-                style: CivilConnectTypography.screenHeading(
-                  color: CivilConnectColors.carbonBlack,
-                ),
-              ),
-            ),
-          ],
+        Text(
+          heading,
+          style: CivilConnectTypography.authHeading(),
         ),
         const SizedBox(height: 6),
-        Padding(
-          padding: const EdgeInsets.only(left: 17),
-          child: Text(
-            subtitle,
-            style: CivilConnectTypography.body(
-              color: CivilConnectColors.secondaryText,
-              size: 14.5,
-            ),
-          ),
+        Text(
+          subtitle,
+          style: CivilConnectTypography.authSubtitle(),
         ),
       ],
     );

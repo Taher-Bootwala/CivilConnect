@@ -115,7 +115,7 @@ class GoogleAuthService {
             uri,
             headers: {'apikey': AppConstants.supabaseAnonKey},
           )
-          .timeout(const Duration(seconds: 2));
+          .timeout(const Duration(seconds: 6));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -173,13 +173,17 @@ class GoogleAuthService {
   static Future<GoogleUserData?> selectGoogleAccount(
     BuildContext context, {
     SupabaseClient? supabaseClient,
+    bool allowOAuth = true,
   }) async {
-    // 1. Only launch Supabase browser OAuth if Google provider is actually enabled in Supabase
-    if (supabaseClient != null && await _isSupabaseGoogleOAuthEnabled()) {
+    // 1. Only launch Supabase browser OAuth if requested and enabled in Supabase
+    if (allowOAuth &&
+        supabaseClient != null &&
+        await _isSupabaseGoogleOAuthEnabled()) {
       try {
         final initiated = await supabaseClient.auth.signInWithOAuth(
           OAuthProvider.google,
           redirectTo: 'io.supabase.civilhand://login-callback',
+          authScreenLaunchMode: LaunchMode.externalApplication,
         );
 
         if (initiated && supabaseClient.auth.currentUser != null) {
@@ -458,18 +462,15 @@ class _DeviceGoogleAccountSheetState extends State<_DeviceGoogleAccountSheet> {
 
     return Container(
       decoration: const BoxDecoration(
-        color: CivilConnectColors.pureWhite,
+        color: CivilConnectColors.authBackground,
         borderRadius: BorderRadius.vertical(
-          top: Radius.circular(CivilConnectRadius.bottomSheetTop),
-        ),
-        border: Border(
-          top: BorderSide(color: CivilConnectColors.carbonBlack, width: 2),
+          top: Radius.circular(CivilConnectRadius.authBottomSheet),
         ),
       ),
       padding: EdgeInsets.only(
-        top: 16,
-        left: 20,
-        right: 20,
+        top: 14,
+        left: 24,
+        right: 24,
         bottom: MediaQuery.of(context).viewInsets.bottom + 24,
       ),
       child: Column(
@@ -478,10 +479,10 @@ class _DeviceGoogleAccountSheetState extends State<_DeviceGoogleAccountSheet> {
         children: [
           Center(
             child: Container(
-              width: 42,
+              width: 36,
               height: 4,
               decoration: BoxDecoration(
-                color: CivilConnectColors.borderColor,
+                color: CivilConnectColors.authBorder,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -489,19 +490,10 @@ class _DeviceGoogleAccountSheetState extends State<_DeviceGoogleAccountSheet> {
           const SizedBox(height: 18),
           Row(
             children: [
-              Container(
-                width: 38,
-                height: 38,
-                padding: const EdgeInsets.all(7),
-                decoration: BoxDecoration(
-                  color: CivilConnectColors.warmWhite,
-                  borderRadius:
-                      BorderRadius.circular(CivilConnectRadius.smallIcon),
-                  border: Border.all(color: CivilConnectColors.borderColor),
-                ),
-                child: SvgPicture.asset(
-                  'assets/illustrations/google_g_logo.svg',
-                ),
+              SvgPicture.asset(
+                'assets/illustrations/google_g_logo.svg',
+                width: 24,
+                height: 24,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -509,12 +501,12 @@ class _DeviceGoogleAccountSheetState extends State<_DeviceGoogleAccountSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Choose a Google Account',
-                      style: CivilConnectTypography.sectionHeading(),
+                      'Choose a Google account',
+                      style: CivilConnectTypography.authSectionHeading(),
                     ),
                     Text(
-                      'to continue with CivilConnect',
-                      style: CivilConnectTypography.supporting(size: 13),
+                      'to continue to CivilConnect',
+                      style: CivilConnectTypography.authSupporting(),
                     ),
                   ],
                 ),
@@ -522,7 +514,7 @@ class _DeviceGoogleAccountSheetState extends State<_DeviceGoogleAccountSheet> {
             ],
           ),
           const SizedBox(height: 16),
-          const Divider(height: 1, color: CivilConnectColors.borderColor),
+          const Divider(height: 1, color: CivilConnectColors.authBorder),
           const SizedBox(height: 12),
 
           if (!_showCustomInput) ...[
@@ -534,36 +526,32 @@ class _DeviceGoogleAccountSheetState extends State<_DeviceGoogleAccountSheet> {
                 return Container(
                   margin: const EdgeInsets.only(bottom: 8),
                   decoration: BoxDecoration(
-                    color: CivilConnectColors.warmWhite,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: CivilConnectColors.borderColor),
+                    color: CivilConnectColors.authBackground,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: CivilConnectColors.authBorder),
                   ),
                   child: ListTile(
                     contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 4,
+                      horizontal: 14,
+                      vertical: 2,
                     ),
                     leading: CircleAvatar(
-                      backgroundColor: CivilConnectColors.signatureYellow,
+                      radius: 18,
+                      backgroundColor: CivilConnectColors.authSelectedBackground,
                       child: Text(
                         initial,
-                        style: CivilConnectTypography.cardTitle(
-                          color: CivilConnectColors.carbonBlack,
+                        style: CivilConnectTypography.authLabel(
+                          color: CivilConnectColors.authPrimaryText,
                         ),
                       ),
                     ),
                     title: Text(
                       data.fullName.isNotEmpty ? data.fullName : email,
-                      style: CivilConnectTypography.cardTitle(),
+                      style: CivilConnectTypography.authLabel(),
                     ),
                     subtitle: Text(
                       email,
-                      style: CivilConnectTypography.supporting(size: 12.5),
-                    ),
-                    trailing: const Icon(
-                      Icons.arrow_forward_rounded,
-                      size: 18,
-                      color: CivilConnectColors.carbonBlack,
+                      style: CivilConnectTypography.authSupporting(size: 12),
                     ),
                     onTap: () => _selectDeviceEmail(email),
                   ),
@@ -574,104 +562,85 @@ class _DeviceGoogleAccountSheetState extends State<_DeviceGoogleAccountSheet> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: CivilConnectColors.warmWhite,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: CivilConnectColors.borderColor),
+                  color: CivilConnectColors.authNeutralSurface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: CivilConnectColors.authBorder),
                 ),
                 child: Text(
-                  'No Google account was selected from your phone. Choose an account logged into your device or enter your Google email below.',
-                  style: CivilConnectTypography.supporting(size: 13),
+                  'No Google account was selected from your phone. Choose an account on your device or enter your Google email below.',
+                  style: CivilConnectTypography.authSupporting(size: 13),
                 ),
               ),
               const SizedBox(height: 12),
             ],
             if (isAndroid) ...[
               ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 6),
-                leading: Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: CivilConnectColors.signatureYellow,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: CivilConnectColors.carbonBlack),
-                  ),
-                  child: const Icon(
-                    Icons.phonelink_setup_rounded,
-                    color: CivilConnectColors.carbonBlack,
-                    size: 20,
-                  ),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                leading: const Icon(
+                  Icons.phonelink_setup_rounded,
+                  color: CivilConnectColors.authPrimaryText,
+                  size: 20,
                 ),
                 title: Text(
                   'Choose Google account on this phone',
-                  style: CivilConnectTypography.formLabel(),
+                  style: CivilConnectTypography.authLabel(),
                 ),
                 onTap: _launchNativePicker,
               ),
             ],
             ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 6),
-              leading: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: CivilConnectColors.lightNeutral,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: const Icon(
-                  Icons.person_add_alt_1_rounded,
-                  color: CivilConnectColors.carbonBlack,
-                  size: 20,
-                ),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+              leading: const Icon(
+                Icons.person_add_alt_1_outlined,
+                color: CivilConnectColors.authPrimaryText,
+                size: 20,
               ),
               title: Text(
                 'Use another Google account',
-                style: CivilConnectTypography.formLabel(),
+                style: CivilConnectTypography.authLabel(),
               ),
               onTap: () => setState(() => _showCustomInput = true),
             ),
           ] else ...[
             Text(
-              'Enter Your Google Account',
-              style: CivilConnectTypography.cardTitle(),
+              'Enter your Google account',
+              style: CivilConnectTypography.authSectionHeading(),
             ),
             const SizedBox(height: 12),
             CivilConnectTextField(
               controller: _customNameController,
-              label: 'Full Name',
-              hintText: 'e.g. Taher Bootwala',
-              prefixIcon: Icons.badge_outlined,
+              label: 'Full name',
+              hintText: 'Taher Bootwala',
               textCapitalization: TextCapitalization.words,
             ),
             const SizedBox(height: 12),
             CivilConnectTextField(
               controller: _customEmailController,
-              label: 'Google Email',
-              hintText: 'e.g. yourname@gmail.com',
-              prefixIcon: Icons.email_outlined,
+              label: 'Google email',
+              hintText: 'name@gmail.com',
               keyboardType: TextInputType.emailAddress,
             ),
             const SizedBox(height: 18),
             Row(
               children: [
                 if (_accounts.isNotEmpty || isAndroid) ...[
-                  Expanded(
-                    flex: 2,
+                  SizedBox(
+                    width: 96,
                     child: CivilConnectSecondaryButton(
                       label: 'Back',
-                      backgroundColor: CivilConnectColors.warmWhite,
-                      foregroundColor: CivilConnectColors.carbonBlack,
-                      borderColor: CivilConnectColors.carbonBlack,
+                      backgroundColor: CivilConnectColors.authBackground,
+                      foregroundColor: CivilConnectColors.authPrimaryText,
+                      borderColor: CivilConnectColors.authBorder,
                       onPressed: () => setState(() => _showCustomInput = false),
                     ),
                   ),
                   const SizedBox(width: 12),
                 ],
                 Expanded(
-                  flex: 3,
                   child: CivilConnectPrimaryButton(
                     label: 'Continue',
-                    showArrow: true,
+                    backgroundColor: CivilConnectColors.signatureYellow,
+                    foregroundColor: CivilConnectColors.authPrimaryText,
                     onPressed: _submitCustom,
                   ),
                 ),

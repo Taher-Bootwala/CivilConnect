@@ -568,43 +568,43 @@ class _ProfessionalSignupScreenState
   String _stepHeading() {
     switch (_currentStep) {
       case 1:
-        return 'Tell us\nabout you.';
+        return 'Personal details';
       case 2:
-        return 'Your trades\n& craft.';
+        return 'Skills & experience';
       case 3:
-        return 'Verify with\nAadhaar.';
+        return 'Verify your identity';
       case 4:
-        return 'You\'re almost\nthere.';
+        return 'Account security';
       default:
-        return 'Application\nin review.';
+        return 'Application submitted';
     }
   }
 
   String _stepSubtitle() {
     switch (_currentStep) {
       case 1:
-        return 'Connect Google to auto-fill details, then review every field.';
+        return 'Quick fill with Google or enter your personal details.';
       case 2:
-        return 'Select your service categories and years of field experience.';
+        return 'Select your service categories and years of experience.';
       case 3:
-        return 'Mandatory government verification ensuring trust on CivilConnect.';
+        return 'Complete Aadhaar verification to protect marketplace trust.';
       case 4:
-        return 'Confirm your details and account password to complete registration.';
+        return 'Review your details and confirm your account password.';
       default:
-        return 'Your CivilConnect professional profile has been submitted.';
+        return 'Your professional profile has been submitted for review.';
     }
   }
 
   String _stepTitle() {
     switch (_currentStep) {
       case 1:
-        return 'Personal & Account';
+        return 'Personal details';
       case 2:
-        return 'Skills & Experience';
+        return 'Skills & experience';
       case 3:
-        return 'Aadhaar Verification';
+        return 'Aadhaar verification';
       default:
-        return 'Review & Password';
+        return 'Review & password';
     }
   }
 
@@ -617,10 +617,10 @@ class _ProfessionalSignupScreenState
         statusBarBrightness: Brightness.light,
       ),
       child: Scaffold(
-        backgroundColor: CivilConnectColors.pureWhite,
+        backgroundColor: CivilConnectColors.authBackground,
         body: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 14, 22, 28),
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -639,7 +639,7 @@ class _ProfessionalSignupScreenState
                   heading: _stepHeading(),
                   subtitle: _stepSubtitle(),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 24),
 
                 if (_currentStep < 5) ...[
                   CivilConnectStepProgressBar(
@@ -647,14 +647,29 @@ class _ProfessionalSignupScreenState
                     totalSteps: 4,
                     stepTitle: _stepTitle(),
                   ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 20),
                 ],
 
-                if (_currentStep == 1) _buildStep1Info(),
-                if (_currentStep == 2) _buildStep2Skills(),
-                if (_currentStep == 3) _buildStep3Aadhaar(),
-                if (_currentStep == 4) _buildStep4Password(),
-                if (_currentStep == 5) _buildStep5UnderReview(),
+                AnimatedSwitcher(
+                  duration: CivilConnectMotion.effectiveDuration(
+                    context,
+                    CivilConnectDurations.stepTransition,
+                  ),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  child: KeyedSubtree(
+                    key: ValueKey('pro_step_$_currentStep'),
+                    child: _currentStep == 1
+                        ? _buildStep1Info()
+                        : _currentStep == 2
+                        ? _buildStep2Skills()
+                        : _currentStep == 3
+                        ? _buildStep3Aadhaar()
+                        : _currentStep == 4
+                        ? _buildStep4Password()
+                        : _buildStep5UnderReview(),
+                  ),
+                ),
               ],
             ),
           ),
@@ -671,8 +686,7 @@ class _ProfessionalSignupScreenState
         CivilConnectGoogleButton(
           isConnected: _isGoogleConnected,
           connectedEmail: _emailController.text,
-          disconnectedLabel: 'Continue with Google',
-          subtitle: 'Auto-fill name, email & profile info',
+          disconnectedLabel: 'Quick fill with Google',
           onPressed: _handleGoogleAccountSelection,
         ),
         const SizedBox(height: 20),
@@ -682,9 +696,8 @@ class _ProfessionalSignupScreenState
             Expanded(
               child: CivilConnectTextField(
                 controller: _firstNameController,
-                label: 'First Name',
-                hintText: 'e.g. Ramesh',
-                prefixIcon: Icons.person_outline_rounded,
+                label: 'First name',
+                hintText: 'Ramesh',
                 textCapitalization: TextCapitalization.words,
               ),
             ),
@@ -692,9 +705,8 @@ class _ProfessionalSignupScreenState
             Expanded(
               child: CivilConnectTextField(
                 controller: _lastNameController,
-                label: 'Last Name',
-                hintText: 'e.g. Patel',
-                prefixIcon: Icons.person_outline_rounded,
+                label: 'Last name',
+                hintText: 'Patel',
                 textCapitalization: TextCapitalization.words,
               ),
             ),
@@ -704,39 +716,38 @@ class _ProfessionalSignupScreenState
 
         CivilConnectTextField(
           controller: _emailController,
-          label: 'Email Address',
-          hintText: 'ramesh.patel@gmail.com',
-          prefixIcon: Icons.email_outlined,
+          label: 'Email address',
+          hintText: 'name@example.com',
           keyboardType: TextInputType.emailAddress,
           suffixWidget: _isGoogleConnected
               ? const Icon(
                   Icons.check_circle_rounded,
                   color: CivilConnectColors.success,
-                  size: 20,
+                  size: 19,
                 )
               : null,
         ),
         const SizedBox(height: 16),
 
-        // Mobile Number (Editable + optional inline OTP check)
+        // Mobile Number (Editable + inline OTP check)
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Mobile Number', style: CivilConnectTypography.formLabel()),
+            Text('Mobile number', style: CivilConnectTypography.authLabel()),
             if (_isPhoneVerified)
               Row(
                 children: [
                   const Icon(
                     Icons.check_circle_rounded,
                     color: CivilConnectColors.success,
-                    size: 16,
+                    size: 15,
                   ),
                   const SizedBox(width: 4),
                   Text(
                     'Verified',
-                    style: CivilConnectTypography.supporting(
+                    style: CivilConnectTypography.authSupporting(
                       color: CivilConnectColors.success,
-                      weight: FontWeight.w700,
+                      weight: FontWeight.w600,
                       size: 12,
                     ),
                   ),
@@ -762,16 +773,15 @@ class _ProfessionalSignupScreenState
                     children: [
                       Text(
                         '+91',
-                        style: CivilConnectTypography.body(
-                          color: CivilConnectColors.carbonBlack,
-                          weight: FontWeight.w700,
+                        style: CivilConnectTypography.authInput(
+                          weight: FontWeight.w500,
                         ),
                       ),
                       const SizedBox(width: 8),
                       Container(
                         width: 1,
-                        height: 22,
-                        color: CivilConnectColors.borderColor,
+                        height: 20,
+                        color: CivilConnectColors.authBorder,
                       ),
                     ],
                   ),
@@ -783,19 +793,23 @@ class _ProfessionalSignupScreenState
               CivilConnectAnimatedPressable(
                 onTap: _sendPhoneOtp,
                 child: Container(
-                  height: 56,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  height: 52,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
                   decoration: BoxDecoration(
-                    color: CivilConnectColors.carbonBlack,
+                    color: CivilConnectColors.authNeutralSurface,
                     borderRadius:
-                        BorderRadius.circular(CivilConnectRadius.inputField),
+                        BorderRadius.circular(CivilConnectRadius.authField),
+                    border: Border.all(
+                      color: CivilConnectColors.authBorder,
+                      width: 1,
+                    ),
                   ),
                   alignment: Alignment.center,
                   child: Text(
                     _isPhoneOtpSent ? 'Resend' : 'Generate OTP',
-                    style: CivilConnectTypography.button(
-                      color: CivilConnectColors.signatureYellow,
-                      size: 13,
+                    style: CivilConnectTypography.authButton(
+                      color: CivilConnectColors.authPrimaryText,
+                      size: 13.5,
                     ),
                   ),
                 ),
@@ -812,34 +826,30 @@ class _ProfessionalSignupScreenState
                 child: CivilConnectTextField(
                   controller: _phoneOtpController,
                   label: '',
-                  hintText: '6-digit Phone OTP',
+                  hintText: '6-digit OTP',
                   keyboardType: TextInputType.number,
                   maxLength: 6,
                   textAlign: TextAlign.center,
-                  inputStyle: CivilConnectTypography.sectionHeading(),
+                  inputStyle: CivilConnectTypography.authSectionHeading(),
                 ),
               ),
               const SizedBox(width: 10),
               CivilConnectAnimatedPressable(
                 onTap: _verifyPhoneOtp,
                 child: Container(
-                  height: 56,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  height: 52,
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
                   decoration: BoxDecoration(
-                    color: CivilConnectColors.success,
+                    color: CivilConnectColors.signatureYellow,
                     borderRadius:
-                        BorderRadius.circular(CivilConnectRadius.inputField),
-                    border: Border.all(
-                      color: CivilConnectColors.carbonBlack,
-                      width: 1.4,
-                    ),
+                        BorderRadius.circular(CivilConnectRadius.authField),
                   ),
                   alignment: Alignment.center,
                   child: Text(
                     'Verify',
-                    style: CivilConnectTypography.button(
-                      color: CivilConnectColors.pureWhite,
-                      size: 13.5,
+                    style: CivilConnectTypography.authButton(
+                      color: CivilConnectColors.authPrimaryText,
+                      size: 14,
                     ),
                   ),
                 ),
@@ -850,10 +860,10 @@ class _ProfessionalSignupScreenState
         const SizedBox(height: 16),
 
         // Gender Selector
-        Text('Gender', style: CivilConnectTypography.formLabel()),
+        Text('Gender', style: CivilConnectTypography.authLabel()),
         const SizedBox(height: 8),
         Wrap(
-          spacing: 10,
+          spacing: 8,
           runSpacing: 8,
           children: ['Male', 'Female', 'Other'].map((g) {
             final isSelected = _selectedGender == g;
@@ -869,38 +879,27 @@ class _ProfessionalSignupScreenState
                 ),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
-                  vertical: 11,
+                  vertical: 10,
                 ),
                 decoration: BoxDecoration(
                   color: isSelected
-                      ? CivilConnectColors.signatureYellow
-                      : CivilConnectColors.pureWhite,
-                  borderRadius: BorderRadius.circular(CivilConnectRadius.chip),
+                      ? CivilConnectColors.authSelectedBackground
+                      : CivilConnectColors.authBackground,
+                  borderRadius: BorderRadius.circular(CivilConnectRadius.authChip),
                   border: Border.all(
                     color: isSelected
-                        ? CivilConnectColors.carbonBlack
-                        : CivilConnectColors.borderColor,
-                    width: isSelected ? 1.8 : 1.2,
+                        ? CivilConnectColors.signatureYellow
+                        : CivilConnectColors.authBorder,
+                    width: 1.0,
                   ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (isSelected) ...[
-                      const Icon(
-                        Icons.check_rounded,
-                        size: 16,
-                        color: CivilConnectColors.carbonBlack,
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    Text(
-                      g,
-                      style: CivilConnectTypography.formLabel(
-                        color: CivilConnectColors.carbonBlack,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  g,
+                  style: CivilConnectTypography.authLabel(
+                    color: CivilConnectColors.authPrimaryText,
+                  ).copyWith(
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                  ),
                 ),
               ),
             );
@@ -915,16 +914,15 @@ class _ProfessionalSignupScreenState
               flex: 3,
               child: CivilConnectTextField(
                 controller: _dobController,
-                label: 'Date of Birth (DOB)',
+                label: 'Date of birth',
                 hintText: 'DD/MM/YYYY',
-                prefixIcon: Icons.calendar_month_rounded,
                 readOnly: true,
                 onTap: _selectDob,
                 suffixWidget: IconButton(
                   icon: const Icon(
-                    Icons.edit_calendar_rounded,
-                    color: CivilConnectColors.carbonBlack,
-                    size: 20,
+                    Icons.calendar_today_outlined,
+                    color: CivilConnectColors.authSecondaryText,
+                    size: 19,
                   ),
                   onPressed: _selectDob,
                 ),
@@ -935,9 +933,8 @@ class _ProfessionalSignupScreenState
               flex: 2,
               child: CivilConnectTextField(
                 controller: _ageController,
-                label: 'Age (Years)',
-                hintText: 'e.g. 28',
-                prefixIcon: Icons.cake_outlined,
+                label: 'Age',
+                hintText: '28',
                 keyboardType: TextInputType.number,
               ),
             ),
@@ -948,30 +945,29 @@ class _ProfessionalSignupScreenState
         // Password & Confirm Password
         CivilConnectTextField(
           controller: _passwordController,
-          label: 'Account Password',
+          label: 'Password',
           hintText: 'Minimum 6 characters',
-          prefixIcon: Icons.lock_outline_rounded,
           obscureText: _obscurePass,
           showVisibilityToggle: true,
           onToggleVisibility: () =>
               setState(() => _obscurePass = !_obscurePass),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
         CivilConnectTextField(
           controller: _confirmPasswordController,
-          label: 'Confirm Password',
-          hintText: 'Re-enter password to confirm',
-          prefixIcon: Icons.lock_reset_rounded,
+          label: 'Confirm password',
+          hintText: 'Re-enter password',
           obscureText: _obscureConfirm,
           showVisibilityToggle: true,
           onToggleVisibility: () =>
               setState(() => _obscureConfirm = !_obscureConfirm),
         ),
-        const SizedBox(height: 26),
+        const SizedBox(height: 24),
 
         CivilConnectPrimaryButton(
-          label: 'Next: Select Skills & Experience',
-          showArrow: true,
+          label: 'Continue',
+          backgroundColor: CivilConnectColors.signatureYellow,
+          foregroundColor: CivilConnectColors.authPrimaryText,
           isLoading: _isCheckingDuplicate,
           onPressed: _proceedToSkills,
         ),
@@ -985,19 +981,19 @@ class _ProfessionalSignupScreenState
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Select Your Fields of Work',
-          style: CivilConnectTypography.sectionHeading(),
+          'Select your fields of work',
+          style: CivilConnectTypography.authSectionHeading(),
         ),
         const SizedBox(height: 4),
         Text(
-          'Choose all skills you are qualified to perform. You can select multiple fields.',
-          style: CivilConnectTypography.supporting(size: 13),
+          'Choose all skills you are qualified to perform.',
+          style: CivilConnectTypography.authSupporting(size: 13),
         ),
         const SizedBox(height: 16),
 
         Wrap(
           spacing: 8,
-          runSpacing: 10,
+          runSpacing: 8,
           children: _availableSkills.map((skill) {
             final isSelected = _selectedSkills.contains(skill);
             return CivilConnectAnimatedPressable(
@@ -1013,59 +1009,48 @@ class _ProfessionalSignupScreenState
                 ),
                 decoration: BoxDecoration(
                   color: isSelected
-                      ? CivilConnectColors.signatureYellow
-                      : CivilConnectColors.warmWhite,
-                  borderRadius: BorderRadius.circular(14),
+                      ? CivilConnectColors.authSelectedBackground
+                      : CivilConnectColors.authBackground,
+                  borderRadius: BorderRadius.circular(CivilConnectRadius.authChip),
                   border: Border.all(
                     color: isSelected
-                        ? CivilConnectColors.carbonBlack
-                        : CivilConnectColors.borderColor,
-                    width: isSelected ? 1.8 : 1.1,
+                        ? CivilConnectColors.signatureYellow
+                        : CivilConnectColors.authBorder,
+                    width: 1.0,
                   ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (isSelected) ...[
-                      const Icon(
-                        Icons.check_circle_rounded,
-                        size: 16,
-                        color: CivilConnectColors.carbonBlack,
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    Text(
-                      skill,
-                      style: CivilConnectTypography.supporting(
-                        color: CivilConnectColors.carbonBlack,
-                        weight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                        size: 13,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  skill,
+                  style: CivilConnectTypography.authLabel(
+                    color: CivilConnectColors.authPrimaryText,
+                  ).copyWith(
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                    fontSize: 13,
+                  ),
                 ),
               ),
             );
           }).toList(),
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 20),
 
         if (_selectedSkills.isNotEmpty) ...[
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
-              color: CivilConnectColors.carbonBlack,
-              borderRadius: BorderRadius.circular(14),
+              color: CivilConnectColors.authNeutralSurface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: CivilConnectColors.authBorder),
             ),
             child: Row(
               children: [
                 Checkbox(
                   value: _sameExpForAll,
                   activeColor: CivilConnectColors.signatureYellow,
-                  checkColor: CivilConnectColors.carbonBlack,
+                  checkColor: CivilConnectColors.authPrimaryText,
                   side: const BorderSide(
-                    color: CivilConnectColors.signatureYellow,
-                    width: 1.5,
+                    color: CivilConnectColors.authSecondaryText,
+                    width: 1.4,
                   ),
                   onChanged: (val) {
                     setState(() {
@@ -1082,11 +1067,9 @@ class _ProfessionalSignupScreenState
                 Expanded(
                   child: Text(
                     'Same experience for all selected skills',
-                    style: CivilConnectTypography.supporting(
-                      color: CivilConnectColors.pureWhite,
-                      weight: FontWeight.w700,
-                      size: 13,
-                    ),
+                    style: CivilConnectTypography.authLabel(
+                      color: CivilConnectColors.authPrimaryText,
+                    ).copyWith(fontSize: 13),
                   ),
                 ),
               ],
@@ -1097,8 +1080,8 @@ class _ProfessionalSignupScreenState
           if (_sameExpForAll) ...[
             CivilConnectTextField(
               controller: _sharedExpController,
-              label: 'Years of Experience (Applied to all skills)',
-              hintText: 'e.g. 5',
+              label: 'Years of experience',
+              hintText: '5',
               suffixText: 'Years',
               keyboardType: TextInputType.number,
               onChanged: (val) {
@@ -1110,8 +1093,8 @@ class _ProfessionalSignupScreenState
             const SizedBox(height: 20),
           ] else ...[
             Text(
-              'Years of Experience per Selected Skill',
-              style: CivilConnectTypography.formLabel(),
+              'Experience per selected skill',
+              style: CivilConnectTypography.authLabel(),
             ),
             const SizedBox(height: 10),
             ..._selectedSkills.map((skill) {
@@ -1125,8 +1108,8 @@ class _ProfessionalSignupScreenState
                       flex: 3,
                       child: Text(
                         skill,
-                        style: CivilConnectTypography.body(
-                          weight: FontWeight.w600,
+                        style: CivilConnectTypography.authInput(
+                          weight: FontWeight.w500,
                           size: 13.5,
                         ),
                       ),
@@ -1152,55 +1135,41 @@ class _ProfessionalSignupScreenState
         ],
 
         CivilConnectPrimaryButton(
-          label: 'Next: Aadhaar Verification',
-          showArrow: true,
+          label: 'Continue',
+          backgroundColor: CivilConnectColors.signatureYellow,
+          foregroundColor: CivilConnectColors.authPrimaryText,
           onPressed: _proceedToAadhaar,
         ),
       ],
     );
   }
 
-  // --- STEP 3: Aadhaar Verification with OTP (Visual redesign only; NO logic or decorative distractions) ---
+  // --- STEP 3: Aadhaar Verification with OTP (Exact functionality & logic preserved) ---
   Widget _buildStep3Aadhaar() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Calm, industrial trust header container
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: CivilConnectColors.warmWhite,
-            borderRadius: BorderRadius.circular(CivilConnectRadius.card),
+            color: CivilConnectColors.authNeutralSurface,
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: CivilConnectColors.carbonBlack,
-              width: 1.5,
+              color: CivilConnectColors.authBorder,
+              width: 1,
             ),
           ),
           child: Row(
             children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: _isAadhaarVerified
-                      ? CivilConnectColors.success
-                      : CivilConnectColors.signatureYellow,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: CivilConnectColors.carbonBlack,
-                    width: 1.3,
-                  ),
-                ),
-                child: Icon(
-                  _isAadhaarVerified
-                      ? Icons.verified_user_rounded
-                      : Icons.badge_outlined,
-                  color: _isAadhaarVerified
-                      ? CivilConnectColors.pureWhite
-                      : CivilConnectColors.carbonBlack,
-                  size: 22,
-                ),
+              Icon(
+                _isAadhaarVerified
+                    ? Icons.verified_user_rounded
+                    : Icons.verified_user_outlined,
+                color: _isAadhaarVerified
+                    ? CivilConnectColors.success
+                    : CivilConnectColors.authPrimaryText,
+                size: 22,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1208,13 +1177,13 @@ class _ProfessionalSignupScreenState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Aadhaar Identity Verification',
-                      style: CivilConnectTypography.cardTitle(),
+                      'Aadhaar verification',
+                      style: CivilConnectTypography.authSectionHeading(),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Mandatory government verification ensuring trust and security on CivilConnect',
-                      style: CivilConnectTypography.supporting(size: 12),
+                      'Required government verification before accepting jobs.',
+                      style: CivilConnectTypography.authSupporting(size: 12),
                     ),
                   ],
                 ),
@@ -1222,46 +1191,44 @@ class _ProfessionalSignupScreenState
             ],
           ),
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 20),
 
         CivilConnectTextField(
           controller: _aadhaarController,
-          label: '12-Digit Aadhaar Number',
+          label: '12-digit Aadhaar number',
           hintText: 'XXXX XXXX XXXX',
-          prefixIcon: Icons.credit_card_rounded,
           keyboardType: TextInputType.number,
           maxLength: 12,
           enabled: !_isAadhaarVerified,
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 20),
 
         if (!_isAadhaarOtpSent)
           CivilConnectPrimaryButton(
-            label: 'Send Aadhaar OTP to Linked Mobile',
-            showArrow: true,
+            label: 'Continue',
+            backgroundColor: CivilConnectColors.signatureYellow,
+            foregroundColor: CivilConnectColors.authPrimaryText,
             onPressed: _sendAadhaarOtp,
           )
         else ...[
           CivilConnectTextField(
             controller: _aadhaarOtpController,
-            label: 'Enter Aadhaar OTP sent by UIDAI',
+            label: 'Aadhaar OTP',
             hintText: '6-digit code',
             keyboardType: TextInputType.number,
             maxLength: 6,
             textAlign: TextAlign.center,
-            inputStyle: CivilConnectTypography.screenHeading().copyWith(
-              letterSpacing: 8,
-              fontSize: 22,
+            inputStyle: CivilConnectTypography.authHeading().copyWith(
+              letterSpacing: 6,
+              fontSize: 20,
             ),
           ),
           const SizedBox(height: 20),
 
           CivilConnectPrimaryButton(
-            label: 'Verify Aadhaar & Proceed',
-            backgroundColor: CivilConnectColors.success,
-            foregroundColor: CivilConnectColors.pureWhite,
-            arrowColor: CivilConnectColors.pureWhite,
-            showArrow: true,
+            label: 'Verify',
+            backgroundColor: CivilConnectColors.signatureYellow,
+            foregroundColor: CivilConnectColors.authPrimaryText,
             onPressed: _verifyAadhaarOtp,
           ),
         ],
@@ -1274,15 +1241,14 @@ class _ProfessionalSignupScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Profile Summary Card
         Container(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: CivilConnectColors.warmWhite,
-            borderRadius: BorderRadius.circular(CivilConnectRadius.card),
+            color: CivilConnectColors.authNeutralSurface,
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: CivilConnectColors.carbonBlack,
-              width: 1.5,
+              color: CivilConnectColors.authBorder,
+              width: 1,
             ),
           ),
           child: Column(
@@ -1291,15 +1257,13 @@ class _ProfessionalSignupScreenState
               Row(
                 children: [
                   CircleAvatar(
-                    radius: 22,
-                    backgroundColor: CivilConnectColors.carbonBlack,
+                    radius: 20,
+                    backgroundColor: CivilConnectColors.authSelectedBackground,
                     child: Text(
                       _firstNameController.text.isNotEmpty
                           ? _firstNameController.text[0].toUpperCase()
                           : 'P',
-                      style: CivilConnectTypography.cardTitle(
-                        color: CivilConnectColors.signatureYellow,
-                      ),
+                      style: CivilConnectTypography.authSectionHeading(),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -1310,35 +1274,35 @@ class _ProfessionalSignupScreenState
                         Text(
                           '${_firstNameController.text} ${_lastNameController.text}'
                               .trim(),
-                          style: CivilConnectTypography.cardTitle(),
+                          style: CivilConnectTypography.authSectionHeading(),
                         ),
                         Text(
                           _emailController.text,
-                          style: CivilConnectTypography.supporting(size: 12),
+                          style: CivilConnectTypography.authSupporting(size: 12),
                         ),
                       ],
                     ),
                   ),
                 ],
               ),
-              const Divider(height: 24, color: CivilConnectColors.borderColor),
-              _reviewRow('Mobile Number', '+91 ${_phoneController.text}'),
+              const Divider(height: 22, color: CivilConnectColors.authBorder),
+              _reviewRow('Mobile', '+91 ${_phoneController.text}'),
               const SizedBox(height: 6),
               _reviewRow('Gender', _selectedGender),
               const SizedBox(height: 6),
               _reviewRow(
-                'DOB & Age',
-                '${_dobController.text} (${_ageController.text} years)',
+                'DOB & age',
+                '${_dobController.text} (${_ageController.text} yrs)',
               ),
               const SizedBox(height: 6),
               _reviewRow(
-                'Selected Skills',
-                '${_selectedSkills.length} trades selected',
+                'Skills',
+                '${_selectedSkills.length} selected',
               ),
               const SizedBox(height: 6),
               _reviewRow(
-                'Aadhaar Status',
-                'Verified ✓',
+                'Aadhaar',
+                'Verified',
                 valueColor: CivilConnectColors.success,
               ),
             ],
@@ -1348,31 +1312,30 @@ class _ProfessionalSignupScreenState
 
         CivilConnectTextField(
           controller: _passwordController,
-          label: 'Password (Editable)',
+          label: 'Password',
           hintText: 'Minimum 6 characters',
-          prefixIcon: Icons.lock_outline_rounded,
           obscureText: _obscurePass,
           showVisibilityToggle: true,
           onToggleVisibility: () =>
               setState(() => _obscurePass = !_obscurePass),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
 
         CivilConnectTextField(
           controller: _confirmPasswordController,
-          label: 'Confirm Password',
+          label: 'Confirm password',
           hintText: 'Re-enter password',
-          prefixIcon: Icons.lock_reset_rounded,
           obscureText: _obscureConfirm,
           showVisibilityToggle: true,
           onToggleVisibility: () =>
               setState(() => _obscureConfirm = !_obscureConfirm),
         ),
-        const SizedBox(height: 26),
+        const SizedBox(height: 24),
 
         CivilConnectPrimaryButton(
-          label: 'Complete Registration',
-          showArrow: true,
+          label: 'Create account',
+          backgroundColor: CivilConnectColors.signatureYellow,
+          foregroundColor: CivilConnectColors.authPrimaryText,
           onPressed: _completeRegistration,
         ),
       ],
@@ -1383,12 +1346,12 @@ class _ProfessionalSignupScreenState
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: CivilConnectTypography.supporting(size: 12.5)),
+        Text(label, style: CivilConnectTypography.authSupporting(size: 12.5)),
         Text(
           value,
-          style: CivilConnectTypography.supporting(
-            color: valueColor ?? CivilConnectColors.carbonBlack,
-            weight: FontWeight.w700,
+          style: CivilConnectTypography.authSupporting(
+            color: valueColor ?? CivilConnectColors.authPrimaryText,
+            weight: FontWeight.w500,
             size: 12.5,
           ),
         ),
@@ -1406,13 +1369,13 @@ class _ProfessionalSignupScreenState
       children: [
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: CivilConnectColors.signatureYellow,
-            borderRadius: BorderRadius.circular(CivilConnectRadius.card),
+            color: CivilConnectColors.authSelectedBackground,
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: CivilConnectColors.carbonBlack,
-              width: 2,
+              color: CivilConnectColors.signatureYellow,
+              width: 1,
             ),
           ),
           child: Column(
@@ -1421,81 +1384,66 @@ class _ProfessionalSignupScreenState
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: CivilConnectColors.carbonBlack,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      'STATUS: IN REVIEW PROCESS',
-                      style: CivilConnectTypography.supporting(
-                        color: CivilConnectColors.signatureYellow,
-                        weight: FontWeight.w800,
-                        size: 11,
-                      ),
+                  Text(
+                    'Under review',
+                    style: CivilConnectTypography.authSupporting(
+                      color: CivilConnectColors.authPrimaryText,
+                      weight: FontWeight.w600,
+                      size: 12,
                     ),
                   ),
                   const Icon(
                     Icons.hourglass_top_rounded,
-                    color: CivilConnectColors.carbonBlack,
-                    size: 26,
+                    color: CivilConnectColors.authPrimaryText,
+                    size: 20,
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
               Text(
-                'Your Account Has Been Created Successfully!',
-                style: CivilConnectTypography.sectionHeading(
-                  color: CivilConnectColors.carbonBlack,
-                ),
+                'Your account has been created',
+                style: CivilConnectTypography.authSectionHeading(),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               Text(
-                'Please wait for some time. Our administration team is reviewing your Aadhaar details and selected skills. Once approved, you will receive an email confirmation and can begin accepting booking requests.',
-                style: CivilConnectTypography.body(
-                  color: CivilConnectColors.carbonBlack.withValues(alpha: 0.85),
-                  size: 13.5,
-                ),
+                'Our review team is checking your Aadhaar details and selected skills. You will be notified once your account is approved.',
+                style: CivilConnectTypography.authSubtitle(),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
 
-        // Profile Summary Card
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: CivilConnectColors.warmWhite,
-            borderRadius: BorderRadius.circular(CivilConnectRadius.card),
-            border: Border.all(color: CivilConnectColors.borderColor),
+            color: CivilConnectColors.authBackground,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: CivilConnectColors.authBorder),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Registered Worker Summary',
-                style: CivilConnectTypography.cardTitle(),
+                'Application summary',
+                style: CivilConnectTypography.authSectionHeading(),
               ),
-              const Divider(color: CivilConnectColors.borderColor, height: 18),
-              _summaryRow('Name:', name),
-              _summaryRow('Phone:', '+91 ${_phoneController.text} (Verified ✓)'),
-              _summaryRow('Email:', '${_emailController.text} (Verified ✓)'),
-              _summaryRow('Aadhaar:', 'Verified via UIDAI OTP ✓'),
-              _summaryRow('Registered Skills:', skills),
+              const Divider(color: CivilConnectColors.authBorder, height: 18),
+              _summaryRow('Name', name),
+              _summaryRow('Phone', '+91 ${_phoneController.text} (Verified)'),
+              _summaryRow('Email', '${_emailController.text} (Verified)'),
+              _summaryRow('Aadhaar', 'Verified via OTP'),
+              _summaryRow('Skills', skills),
             ],
           ),
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 24),
 
         CivilConnectPrimaryButton(
-          label: 'Open Worker Console',
-          showArrow: true,
+          label: 'Continue',
+          backgroundColor: CivilConnectColors.signatureYellow,
+          foregroundColor: CivilConnectColors.authPrimaryText,
           onPressed: () {
             widget.onCompleted(
               name,
@@ -1515,16 +1463,16 @@ class _ProfessionalSignupScreenState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 96,
-            child: Text(label, style: CivilConnectTypography.supporting(size: 12)),
+            width: 88,
+            child: Text(label, style: CivilConnectTypography.authSupporting(size: 12.5)),
           ),
           Expanded(
             child: Text(
               value,
-              style: CivilConnectTypography.supporting(
-                color: CivilConnectColors.carbonBlack,
-                weight: FontWeight.w600,
-                size: 12,
+              style: CivilConnectTypography.authSupporting(
+                color: CivilConnectColors.authPrimaryText,
+                weight: FontWeight.w500,
+                size: 12.5,
               ),
             ),
           ),

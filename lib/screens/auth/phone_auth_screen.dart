@@ -55,7 +55,7 @@ class PhoneAuthScreen extends ConsumerStatefulWidget {
 }
 
 class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late bool _isSignUp; // true = Create Account, false = Sign In
   final _phoneController = TextEditingController();
   final _otpController = TextEditingController();
@@ -260,18 +260,37 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
 
   // Resend countdown & invalid OTP shake animation
   Timer? _resendTimer;
+  Timer? _oauthCleanupTimer;
+  StreamSubscription<AuthState>? _oauthSubscription;
   int _resendSecondsLeft = 0;
   late final AnimationController _otpShakeController;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _isSignUp = widget.initialIsSignUp;
     _otpShakeController = AnimationController(
       vsync: this,
       duration: CivilConnectDurations.invalidOtpShake,
     );
     _otpFocusNode.addListener(_onOtpFocusChanged);
+    unawaited(GoogleAuthService.isSupabaseGoogleOAuthEnabled());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _oauthSubscription != null) {
+      _oauthCleanupTimer?.cancel();
+      _oauthCleanupTimer = Timer(const Duration(milliseconds: 1500), () {
+        if (!mounted || _oauthSubscription == null) return;
+        _oauthSubscription?.cancel();
+        _oauthSubscription = null;
+        if (_isCheckingEmail) {
+          setState(() => _isCheckingEmail = false);
+        }
+      });
+    }
   }
 
   void _onOtpFocusChanged() {
@@ -303,7 +322,10 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _resendTimer?.cancel();
+    _oauthCleanupTimer?.cancel();
+    _oauthSubscription?.cancel();
     _otpShakeController.dispose();
     _otpFocusNode.removeListener(_onOtpFocusChanged);
     _otpFocusNode.dispose();
@@ -331,34 +353,62 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       supabase = ref.read(supabaseClientProvider);
     } catch (_) {}
 
-    if (!_isSignUp &&
-        supabase != null &&
-        await GoogleAuthService.isSupabaseGoogleOAuthEnabled()) {
-      try {
-        final nextSession = supabase.auth.onAuthStateChange
-            .firstWhere((event) =>
-                event.event == AuthChangeEvent.signedIn && event.session != null)
-            .timeout(const Duration(minutes: 3));
-        await Future.wait([
-          nextSession,
-          supabase.auth.signInWithOAuth(
+    if (!_isSignUp && supabase != null) {
+      setState(() {
+        _isCheckingEmail = true;
+        _signInNotFoundGoogleData = null;
+      });
+      final oauthEnabled = await GoogleAuthService.isSupabaseGoogleOAuthEnabled();
+      if (!mounted) return;
+      if (oauthEnabled) {
+        _oauthCleanupTimer?.cancel();
+        await _oauthSubscription?.cancel();
+        _oauthSubscription = supabase.auth.onAuthStateChange.listen((event) {
+          if (!mounted) return;
+          if ((event.event == AuthChangeEvent.signedIn ||
+                  event.event == AuthChangeEvent.tokenRefreshed) &&
+              event.session != null) {
+            _oauthCleanupTimer?.cancel();
+            _oauthSubscription?.cancel();
+            _oauthSubscription = null;
+            setState(() => _isCheckingEmail = false);
+            widget.onAuthenticated(_selectedRole, '', '');
+          }
+        });
+        try {
+          final launched = await supabase.auth.signInWithOAuth(
             OAuthProvider.google,
             redirectTo: 'io.supabase.civilhand://login-callback',
-          ),
-        ]);
-        if (mounted) widget.onAuthenticated(_selectedRole, '', '');
-      } catch (_) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Google sign-in did not complete.')),
+            authScreenLaunchMode: LaunchMode.externalApplication,
           );
+          if (!launched && mounted) {
+            await _oauthSubscription?.cancel();
+            _oauthSubscription = null;
+            setState(() => _isCheckingEmail = false);
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Could not open Google sign-in in browser.'),
+              ),
+            );
+          }
+        } catch (_) {
+          await _oauthSubscription?.cancel();
+          _oauthSubscription = null;
+          if (mounted) {
+            setState(() => _isCheckingEmail = false);
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Google sign-in did not complete.')),
+            );
+          }
         }
+        return;
       }
-      return;
+      setState(() => _isCheckingEmail = false);
     }
     final googleData = await GoogleAuthService.selectGoogleAccount(
       context,
       supabaseClient: supabase,
+      allowOAuth: false,
     );
 
     if (googleData == null || !mounted) return;
@@ -1457,51 +1507,51 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
   }
 
   String _headerHeading() {
-    if (_isOtpSent) return 'Verify your\nnumber.';
-    if (!_isSignUp) return 'Good to have\nyou back.';
-    if (_selectedRole == 'professional') return 'Let\'s get\nstarted.';
+    if (_isOtpSent) return 'Verify your number';
+    if (!_isSignUp) return 'Welcome back';
+    if (_selectedRole == 'professional') return 'Create account';
     switch (_signUpStep) {
       case 1:
-        return 'Let\'s get\nstarted.';
+        return 'Personal details';
       case 2:
-        return 'Stay\nconnected.';
+        return 'Verify your number';
       case 3:
-        return 'Secure your\naccount.';
+        return 'Account security';
       default:
-        return 'Choose your\nlocation.';
+        return 'Choose location';
     }
   }
 
   String _headerSubtitle() {
     if (_isOtpSent) {
-      return 'Enter the 6-digit code sent to +91 ${_phoneController.text}';
+      return 'Enter the 6-digit code sent to +91 ${_phoneController.text.trim()}.';
     }
-    if (!_isSignUp) return 'Sign in to continue with CivilConnect.';
+    if (!_isSignUp) return 'Sign in to continue to your account.';
     if (_selectedRole == 'professional') {
       return 'Join CivilConnect as a verified professional.';
     }
     switch (_signUpStep) {
       case 1:
-        return 'Tell us about yourself or quick-fill with Google.';
+        return 'Tell us about yourself or quick fill with Google.';
       case 2:
         return 'Add and verify your mobile number and email address.';
       case 3:
-        return 'Set a strong password to protect your account.';
+        return 'Create a password to protect your account.';
       default:
-        return 'You\'re almost there — pick your service location.';
+        return 'Select your service address and area details.';
     }
   }
 
   String _signUpStepTitle() {
     switch (_signUpStep) {
       case 1:
-        return 'Personal & Google';
+        return 'Personal details';
       case 2:
-        return 'Contact & Verification';
+        return 'Contact & OTP';
       case 3:
-        return 'Account Security';
+        return 'Account security';
       default:
-        return 'Choose Location';
+        return 'Location';
     }
   }
 
@@ -1537,10 +1587,10 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         statusBarBrightness: Brightness.light,
       ),
       child: Scaffold(
-        backgroundColor: CivilConnectColors.pureWhite,
+        backgroundColor: CivilConnectColors.authBackground,
         body: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 14, 22, 28),
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1551,7 +1601,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                   heading: _headerHeading(),
                   subtitle: _headerSubtitle(),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 24),
 
                 if (!_isOtpSent) ...[
                   if (_isSignUp && _selectedRole == 'customer') ...[
@@ -1580,7 +1630,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                   AnimatedSwitcher(
                     duration: CivilConnectMotion.effectiveDuration(
                       context,
-                      CivilConnectDurations.screenNavigation,
+                      CivilConnectDurations.stepTransition,
                     ),
                     switchInCurve: Curves.easeOutCubic,
                     switchOutCurve: Curves.easeInCubic,
@@ -1624,63 +1674,35 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
           width: double.infinity,
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
-            color: CivilConnectColors.carbonBlack,
-            borderRadius: BorderRadius.circular(CivilConnectRadius.card),
+            color: CivilConnectColors.authBackground,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: CivilConnectColors.authBorder,
+              width: 1,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: CivilConnectColors.signatureYellow,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      'INDUSTRIAL PRO',
-                      style: CivilConnectTypography.supporting(
-                        color: CivilConnectColors.carbonBlack,
-                        weight: FontWeight.w800,
-                        size: 11,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  const Icon(
-                    Icons.verified_user_rounded,
-                    color: CivilConnectColors.signatureYellow,
-                    size: 22,
-                  ),
-                ],
+              Text(
+                'Professional onboarding',
+                style: CivilConnectTypography.authSectionHeading(),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Complete the 4-step verification process to start receiving bookings:',
+                style: CivilConnectTypography.authSubtitle(),
               ),
               const SizedBox(height: 16),
-              Text(
-                'Aadhaar & Google Verification',
-                style: CivilConnectTypography.sectionHeading(
-                  color: CivilConnectColors.pureWhite,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Professionals undergo 4-step verified onboarding:',
-                style: CivilConnectTypography.body(
-                  color: CivilConnectColors.pureWhite.withValues(alpha: 0.78),
-                  size: 13.5,
-                ),
-              ),
-              const SizedBox(height: 14),
-              const _ProChecklistItem('Google account linking & identity'),
-              const _ProChecklistItem('Editable Name, DOB, Age & Gender'),
-              const _ProChecklistItem('Multi-skill selection & experience'),
-              const _ProChecklistItem('UIDAI Aadhaar verification with OTP'),
+              const _ProChecklistItem('Personal details and Google linking'),
+              const _ProChecklistItem('Service categories and experience'),
+              const _ProChecklistItem('Aadhaar verification with OTP'),
+              const _ProChecklistItem('Account password setup'),
               const SizedBox(height: 20),
-              CivilConnectSecondaryButton(
-                label: 'Start Professional Registration →',
+              CivilConnectPrimaryButton(
+                label: 'Continue',
+                backgroundColor: CivilConnectColors.signatureYellow,
+                foregroundColor: CivilConnectColors.authPrimaryText,
                 onPressed: () {
                   Navigator.push(
                     context,
@@ -1698,7 +1720,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
             ],
           ),
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 24),
         _buildSwitchModeFooter(
           prompt: 'Already have an account?',
           actionLabel: 'Sign in',
@@ -1729,8 +1751,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         CivilConnectGoogleButton(
           isConnected: _isGoogleConnected,
           connectedEmail: _emailController.text,
-          disconnectedLabel: 'Quick Fill with Google',
-          subtitle: 'Auto-fill name & email address',
+          disconnectedLabel: 'Quick fill with Google',
           onPressed: _handleGoogleAccountSelection,
         ),
         if (_signUpDuplicateAccount != null) ...[
@@ -1739,42 +1760,47 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         ],
         const SizedBox(height: 20),
 
-        Row(
-          children: [
-            Expanded(
-              child: CivilConnectTextField(
-                controller: _firstNameController,
-                label: 'First Name',
-                hintText: 'e.g. Amit',
-                prefixIcon: Icons.person_outline_rounded,
-                textCapitalization: TextCapitalization.words,
-                textInputAction: TextInputAction.next,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: CivilConnectTextField(
-                controller: _lastNameController,
-                label: 'Last Name',
-                hintText: 'e.g. Shah',
-                prefixIcon: Icons.person_outline_rounded,
-                textCapitalization: TextCapitalization.words,
-                textInputAction: TextInputAction.next,
-              ),
-            ),
-          ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final isNarrow = constraints.maxWidth < 310;
+            final firstNameField = CivilConnectTextField(
+              controller: _firstNameController,
+              label: 'First name',
+              hintText: 'Amit',
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.next,
+            );
+            final lastNameField = CivilConnectTextField(
+              controller: _lastNameController,
+              label: 'Last name',
+              hintText: 'Shah',
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.next,
+            );
+            if (isNarrow) {
+              return Column(
+                children: [
+                  firstNameField,
+                  const SizedBox(height: 16),
+                  lastNameField,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: firstNameField),
+                const SizedBox(width: 12),
+                Expanded(child: lastNameField),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 16),
 
-        Text(
-          'Gender',
-          style: CivilConnectTypography.formLabel(
-            color: CivilConnectColors.carbonBlack,
-          ),
-        ),
+        Text('Gender', style: CivilConnectTypography.authLabel()),
         const SizedBox(height: 8),
         Wrap(
-          spacing: 10,
+          spacing: 8,
           runSpacing: 8,
           children: ['Male', 'Female', 'Other'].map((g) {
             final isSelected = _selectedGender == g;
@@ -1797,16 +1823,15 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
               flex: 3,
               child: CivilConnectTextField(
                 controller: _dobController,
-                label: 'Date of Birth (DOB)',
+                label: 'Date of birth',
                 hintText: 'DD/MM/YYYY',
-                prefixIcon: Icons.calendar_month_rounded,
                 readOnly: true,
                 onTap: _selectDob,
                 suffixWidget: IconButton(
                   icon: const Icon(
-                    Icons.edit_calendar_rounded,
-                    color: CivilConnectColors.carbonBlack,
-                    size: 20,
+                    Icons.calendar_today_outlined,
+                    color: CivilConnectColors.authSecondaryText,
+                    size: 19,
                   ),
                   onPressed: _selectDob,
                 ),
@@ -1817,20 +1842,20 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
               flex: 2,
               child: CivilConnectTextField(
                 controller: _ageController,
-                label: 'Age (Years)',
-                hintText: 'e.g. 25',
-                prefixIcon: Icons.cake_outlined,
+                label: 'Age',
+                hintText: '25',
                 keyboardType: TextInputType.number,
                 textInputAction: TextInputAction.done,
               ),
             ),
           ],
         ),
-        const SizedBox(height: 26),
+        const SizedBox(height: 24),
 
         CivilConnectPrimaryButton(
-          label: 'Next: Phone & Email',
-          showArrow: true,
+          label: 'Continue',
+          backgroundColor: CivilConnectColors.signatureYellow,
+          foregroundColor: CivilConnectColors.authPrimaryText,
           onPressed: _proceedToSignUpStep2,
         ),
         const SizedBox(height: 20),
@@ -1860,21 +1885,21 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Mobile Number', style: CivilConnectTypography.formLabel()),
+            Text('Mobile number', style: CivilConnectTypography.authLabel()),
             if (_isSignUpPhoneVerified)
               Row(
                 children: [
                   const Icon(
                     Icons.check_circle_rounded,
                     color: CivilConnectColors.success,
-                    size: 16,
+                    size: 15,
                   ),
                   const SizedBox(width: 4),
                   Text(
                     'Verified',
-                    style: CivilConnectTypography.supporting(
+                    style: CivilConnectTypography.authSupporting(
                       color: CivilConnectColors.success,
-                      weight: FontWeight.w700,
+                      weight: FontWeight.w600,
                       size: 12,
                     ),
                   ),
@@ -1908,16 +1933,15 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                     children: [
                       Text(
                         '+91',
-                        style: CivilConnectTypography.body(
-                          color: CivilConnectColors.carbonBlack,
-                          weight: FontWeight.w700,
+                        style: CivilConnectTypography.authInput(
+                          weight: FontWeight.w500,
                         ),
                       ),
                       const SizedBox(width: 8),
                       Container(
                         width: 1,
-                        height: 22,
-                        color: CivilConnectColors.borderColor,
+                        height: 20,
+                        color: CivilConnectColors.authBorder,
                       ),
                     ],
                   ),
@@ -1930,12 +1954,16 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                 enabled: !_isVerifyingSignUpPhone,
                 onTap: _sendSignUpPhoneOtp,
                 child: Container(
-                  height: 56,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  height: 52,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
                   decoration: BoxDecoration(
-                    color: CivilConnectColors.carbonBlack,
+                    color: CivilConnectColors.authNeutralSurface,
                     borderRadius:
-                        BorderRadius.circular(CivilConnectRadius.inputField),
+                        BorderRadius.circular(CivilConnectRadius.authField),
+                    border: Border.all(
+                      color: CivilConnectColors.authBorder,
+                      width: 1,
+                    ),
                   ),
                   alignment: Alignment.center,
                   child: _isVerifyingSignUpPhone && !_isSignUpPhoneOtpSent
@@ -1944,14 +1972,14 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                           height: 18,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: CivilConnectColors.signatureYellow,
+                            color: CivilConnectColors.authPrimaryText,
                           ),
                         )
                       : Text(
                           _isSignUpPhoneOtpSent ? 'Resend' : 'Generate OTP',
-                          style: CivilConnectTypography.button(
-                            color: CivilConnectColors.signatureYellow,
-                            size: 13,
+                          style: CivilConnectTypography.authButton(
+                            color: CivilConnectColors.authPrimaryText,
+                            size: 13.5,
                           ),
                         ),
                 ),
@@ -1968,11 +1996,11 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                 child: CivilConnectTextField(
                   controller: _signUpPhoneOtpController,
                   label: '',
-                  hintText: '6-digit Phone OTP',
+                  hintText: '6-digit OTP',
                   keyboardType: TextInputType.number,
                   maxLength: 6,
                   textAlign: TextAlign.center,
-                  inputStyle: CivilConnectTypography.sectionHeading(),
+                  inputStyle: CivilConnectTypography.authSectionHeading(),
                 ),
               ),
               const SizedBox(width: 10),
@@ -1980,16 +2008,12 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                 enabled: !_isVerifyingSignUpPhone,
                 onTap: _verifySignUpPhoneOtp,
                 child: Container(
-                  height: 56,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  height: 52,
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
                   decoration: BoxDecoration(
-                    color: CivilConnectColors.success,
+                    color: CivilConnectColors.signatureYellow,
                     borderRadius:
-                        BorderRadius.circular(CivilConnectRadius.inputField),
-                    border: Border.all(
-                      color: CivilConnectColors.carbonBlack,
-                      width: 1.4,
-                    ),
+                        BorderRadius.circular(CivilConnectRadius.authField),
                   ),
                   alignment: Alignment.center,
                   child: _isVerifyingSignUpPhone
@@ -1998,14 +2022,14 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                           height: 18,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: CivilConnectColors.pureWhite,
+                            color: CivilConnectColors.authPrimaryText,
                           ),
                         )
                       : Text(
                           'Confirm',
-                          style: CivilConnectTypography.button(
-                            color: CivilConnectColors.pureWhite,
-                            size: 13.5,
+                          style: CivilConnectTypography.authButton(
+                            color: CivilConnectColors.authPrimaryText,
+                            size: 14,
                           ),
                         ),
                 ),
@@ -2013,27 +2037,27 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
             ],
           ),
         ],
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
 
         // Email Address + Google Verification Status
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Email Address', style: CivilConnectTypography.formLabel()),
+            Text('Email address', style: CivilConnectTypography.authLabel()),
             if (isEmailGoogleVerified)
               Row(
                 children: [
                   const Icon(
                     Icons.check_circle_rounded,
                     color: CivilConnectColors.success,
-                    size: 16,
+                    size: 15,
                   ),
                   const SizedBox(width: 4),
                   Text(
                     'Google Verified',
-                    style: CivilConnectTypography.supporting(
+                    style: CivilConnectTypography.authSupporting(
                       color: CivilConnectColors.success,
-                      weight: FontWeight.w700,
+                      weight: FontWeight.w600,
                       size: 12,
                     ),
                   ),
@@ -2045,8 +2069,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         CivilConnectTextField(
           controller: _emailController,
           label: '',
-          hintText: 'amit.shah@gmail.com',
-          prefixIcon: Icons.email_outlined,
+          hintText: 'name@example.com',
           keyboardType: TextInputType.emailAddress,
           textInputAction: TextInputAction.done,
           onChanged: (_) => setState(() {}),
@@ -2054,7 +2077,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
               ? const Icon(
                   Icons.check_circle_rounded,
                   color: CivilConnectColors.success,
-                  size: 20,
+                  size: 19,
                 )
               : null,
         ),
@@ -2062,8 +2085,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
           const SizedBox(height: 12),
           CivilConnectGoogleButton(
             isConnected: false,
-            disconnectedLabel: 'Verify Email with Google',
-            subtitle: 'Link your Google account to verify email',
+            disconnectedLabel: 'Verify email with Google',
             onPressed: _handleGoogleAccountSelection,
           ),
         ],
@@ -2071,27 +2093,27 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
           const SizedBox(height: 12),
           _buildDuplicateAccountAlert(),
         ],
-        const SizedBox(height: 28),
+        const SizedBox(height: 24),
 
-        // Back & Next Buttons
+        // Back & Continue Buttons
         Row(
           children: [
-            Expanded(
-              flex: 2,
+            SizedBox(
+              width: 96,
               child: CivilConnectSecondaryButton(
                 label: 'Back',
-                backgroundColor: CivilConnectColors.warmWhite,
-                foregroundColor: CivilConnectColors.carbonBlack,
-                borderColor: CivilConnectColors.carbonBlack,
+                backgroundColor: CivilConnectColors.authBackground,
+                foregroundColor: CivilConnectColors.authPrimaryText,
+                borderColor: CivilConnectColors.authBorder,
                 onPressed: () => setState(() => _signUpStep = 1),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
-              flex: 3,
               child: CivilConnectPrimaryButton(
-                label: 'Next: Password',
-                showArrow: true,
+                label: 'Continue',
+                backgroundColor: CivilConnectColors.signatureYellow,
+                foregroundColor: CivilConnectColors.authPrimaryText,
                 isLoading: _isCheckingEmail,
                 onPressed: _proceedToSignUpStep3,
               ),
@@ -2102,7 +2124,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     );
   }
 
-  // --- STEP 3: Account Password, Confirm Password, Back Button & Create Account ---
+  // --- STEP 3: Account Password, Confirm Password, Back Button & Continue ---
   Widget _buildCustomerStep3Password() {
     final fullName =
         '${_firstNameController.text.trim()} ${_lastNameController.text.trim()}'
@@ -2111,59 +2133,44 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Compact review pill of Steps 1 & 2
         Container(
           width: double.infinity,
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: CivilConnectColors.warmWhite,
-            borderRadius: BorderRadius.circular(CivilConnectRadius.card),
+            color: CivilConnectColors.authNeutralSurface,
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: CivilConnectColors.borderColor,
-              width: 1.2,
+              color: CivilConnectColors.authBorder,
+              width: 1,
             ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: CivilConnectColors.signatureYellow,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: CivilConnectColors.carbonBlack,
-                        width: 1.2,
-                      ),
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: CivilConnectColors.authSelectedBackground,
+                child: Text(
+                  fullName.isNotEmpty ? fullName[0].toUpperCase() : 'C',
+                  style: CivilConnectTypography.authSectionHeading(),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      fullName,
+                      style: CivilConnectTypography.authSectionHeading(),
                     ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      fullName.isNotEmpty ? fullName[0].toUpperCase() : 'C',
-                      style: CivilConnectTypography.cardTitle(),
+                    Text(
+                      '+91 ${_phoneController.text.trim()} · ${_emailController.text.trim()}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: CivilConnectTypography.authSupporting(size: 12),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          fullName,
-                          style: CivilConnectTypography.cardTitle(),
-                        ),
-                        Text(
-                          '+91 ${_phoneController.text.trim()} • ${_emailController.text.trim()}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: CivilConnectTypography.supporting(size: 12),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),
@@ -2172,47 +2179,45 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
 
         CivilConnectTextField(
           controller: _passwordController,
-          label: 'Account Password',
+          label: 'Password',
           hintText: 'Minimum 6 characters',
-          prefixIcon: Icons.lock_outline_rounded,
           obscureText: _obscurePass,
           showVisibilityToggle: true,
           onToggleVisibility: () =>
               setState(() => _obscurePass = !_obscurePass),
           textInputAction: TextInputAction.next,
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         CivilConnectTextField(
           controller: _confirmPasswordController,
-          label: 'Confirm Password',
-          hintText: 'Re-enter password to confirm',
-          prefixIcon: Icons.lock_reset_rounded,
+          label: 'Confirm password',
+          hintText: 'Re-enter password',
           obscureText: _obscureConfirm,
           showVisibilityToggle: true,
           onToggleVisibility: () =>
               setState(() => _obscureConfirm = !_obscureConfirm),
           textInputAction: TextInputAction.done,
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 24),
 
         Row(
           children: [
-            Expanded(
-              flex: 2,
+            SizedBox(
+              width: 96,
               child: CivilConnectSecondaryButton(
                 label: 'Back',
-                backgroundColor: CivilConnectColors.warmWhite,
-                foregroundColor: CivilConnectColors.carbonBlack,
-                borderColor: CivilConnectColors.carbonBlack,
+                backgroundColor: CivilConnectColors.authBackground,
+                foregroundColor: CivilConnectColors.authPrimaryText,
+                borderColor: CivilConnectColors.authBorder,
                 onPressed: () => setState(() => _signUpStep = 2),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
-              flex: 3,
               child: CivilConnectPrimaryButton(
-                label: 'Next: Choose Location',
-                showArrow: true,
+                label: 'Continue',
+                backgroundColor: CivilConnectColors.signatureYellow,
+                foregroundColor: CivilConnectColors.authPrimaryText,
                 onPressed: _proceedToSignUpStep4,
               ),
             ),
@@ -2226,7 +2231,6 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     required Key fieldKey,
     required String label,
     required String hint,
-    required IconData icon,
     required String? value,
     required List<String> items,
     required ValueChanged<String?>? onChanged,
@@ -2234,7 +2238,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: CivilConnectTypography.formLabel()),
+        Text(label, style: CivilConnectTypography.authLabel()),
         const SizedBox(height: 6),
         DropdownButtonFormField<String>(
           key: fieldKey,
@@ -2242,45 +2246,40 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
           isExpanded: true,
           hint: Text(
             hint,
-            style: CivilConnectTypography.body(
-              color: CivilConnectColors.secondaryText,
-              size: 14,
+            style: CivilConnectTypography.authInput(
+              color: CivilConnectColors.authPlaceholder,
             ),
           ),
           icon: const Icon(
             Icons.keyboard_arrow_down_rounded,
-            color: CivilConnectColors.carbonBlack,
+            color: CivilConnectColors.authSecondaryText,
           ),
-          style: CivilConnectTypography.body(
-            color: CivilConnectColors.carbonBlack,
-            weight: FontWeight.w600,
-          ),
+          style: CivilConnectTypography.authInput(),
           decoration: InputDecoration(
             filled: true,
             fillColor: onChanged == null
-                ? CivilConnectColors.warmWhite
-                : CivilConnectColors.pureWhite,
-            prefixIcon: Icon(icon, color: CivilConnectColors.carbonBlack, size: 20),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+                ? CivilConnectColors.authNeutralSurface
+                : CivilConnectColors.authBackground,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(CivilConnectRadius.inputField),
+              borderRadius: BorderRadius.circular(CivilConnectRadius.authField),
               borderSide: const BorderSide(
-                color: CivilConnectColors.borderColor,
-                width: 1.2,
+                color: CivilConnectColors.authBorder,
+                width: 1.0,
               ),
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(CivilConnectRadius.inputField),
+              borderRadius: BorderRadius.circular(CivilConnectRadius.authField),
               borderSide: const BorderSide(
-                color: CivilConnectColors.borderColor,
-                width: 1.2,
+                color: CivilConnectColors.authBorder,
+                width: 1.0,
               ),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(CivilConnectRadius.inputField),
+              borderRadius: BorderRadius.circular(CivilConnectRadius.authField),
               borderSide: const BorderSide(
-                color: CivilConnectColors.carbonBlack,
-                width: 1.8,
+                color: CivilConnectColors.authPrimaryText,
+                width: 1.5,
               ),
             ),
           ),
@@ -2313,9 +2312,8 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       children: [
         CivilConnectTextField(
           controller: _locationController,
-          label: 'Choose Location',
+          label: 'Street or area',
           hintText: 'Enter area, street or locality',
-          prefixIcon: Icons.location_on_outlined,
           textCapitalization: TextCapitalization.words,
           textInputAction: TextInputAction.next,
           onChanged: (_) => setState(() {}),
@@ -2323,21 +2321,20 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         const SizedBox(height: 12),
 
         CivilConnectSecondaryButton(
-          label: 'Use Current GPS Location',
+          label: 'Use current GPS location',
           leadingIcon: Icons.my_location_rounded,
           isLoading: _isFetchingLocation,
-          backgroundColor: CivilConnectColors.warmWhite,
-          foregroundColor: CivilConnectColors.carbonBlack,
-          borderColor: CivilConnectColors.carbonBlack,
+          backgroundColor: CivilConnectColors.authBackground,
+          foregroundColor: CivilConnectColors.authPrimaryText,
+          borderColor: CivilConnectColors.authBorder,
           onPressed: _useCurrentGpsLocation,
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
 
         _buildLocationDropdown(
           fieldKey: ValueKey('state_${_selectedState ?? ''}'),
           label: 'State',
-          hint: 'Select State',
-          icon: Icons.map_outlined,
+          hint: 'Select state',
           value: _selectedState,
           items: _availableStates,
           onChanged: (val) {
@@ -2350,26 +2347,24 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
             });
           },
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
 
         _buildLocationDropdown(
           fieldKey: ValueKey('city_${_selectedState ?? ''}_${_selectedCity ?? ''}'),
           label: 'City',
-          hint: _selectedState == null ? 'Select State first' : 'Select City',
-          icon: Icons.location_city_outlined,
+          hint: _selectedState == null ? 'Select state first' : 'Select city',
           value: _selectedCity,
           items: _availableCities,
           onChanged: _selectedState == null
               ? null
               : (val) => setState(() => _selectedCity = val),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
 
         CivilConnectTextField(
           controller: _pincodeController,
           label: 'Pincode',
-          hintText: '6-digit Pincode (e.g. 389151)',
-          prefixIcon: Icons.pin_drop_outlined,
+          hintText: '380009',
           keyboardType: TextInputType.number,
           maxLength: 6,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -2379,10 +2374,10 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         const SizedBox(height: 16),
 
         Text(
-          'Quick Select Area',
-          style: CivilConnectTypography.formLabel(),
+          'Quick select area',
+          style: CivilConnectTypography.authLabel(),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -2414,38 +2409,24 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                 ),
                 decoration: BoxDecoration(
                   color: isSelected
-                      ? CivilConnectColors.signatureYellow
-                      : CivilConnectColors.pureWhite,
+                      ? CivilConnectColors.authSelectedBackground
+                      : CivilConnectColors.authBackground,
                   borderRadius:
-                      BorderRadius.circular(CivilConnectRadius.chip),
+                      BorderRadius.circular(CivilConnectRadius.authChip),
                   border: Border.all(
                     color: isSelected
-                        ? CivilConnectColors.carbonBlack
-                        : CivilConnectColors.borderColor,
-                    width: isSelected ? 1.6 : 1.1,
+                        ? CivilConnectColors.signatureYellow
+                        : CivilConnectColors.authBorder,
+                    width: 1,
                   ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      isSelected
-                          ? Icons.check_circle_rounded
-                          : Icons.place_outlined,
-                      size: 15,
-                      color: CivilConnectColors.carbonBlack,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      area,
-                      style: CivilConnectTypography.supporting(
-                        color: CivilConnectColors.carbonBlack,
-                        weight:
-                            isSelected ? FontWeight.w700 : FontWeight.w600,
-                        size: 12.5,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  area,
+                  style: CivilConnectTypography.authSupporting(
+                    color: CivilConnectColors.authPrimaryText,
+                    weight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                    size: 12.5,
+                  ),
                 ),
               ),
             );
@@ -2459,17 +2440,18 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
               width: 96,
               child: CivilConnectSecondaryButton(
                 label: 'Back',
-                backgroundColor: CivilConnectColors.warmWhite,
-                foregroundColor: CivilConnectColors.carbonBlack,
-                borderColor: CivilConnectColors.carbonBlack,
+                backgroundColor: CivilConnectColors.authBackground,
+                foregroundColor: CivilConnectColors.authPrimaryText,
+                borderColor: CivilConnectColors.authBorder,
                 onPressed: () => setState(() => _signUpStep = 3),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             Expanded(
               child: CivilConnectPrimaryButton(
-                label: 'Create Account & Get Started',
-                showArrow: true,
+                label: 'Create account',
+                backgroundColor: CivilConnectColors.signatureYellow,
+                foregroundColor: CivilConnectColors.authPrimaryText,
                 isLoading: _isLoading,
                 onPressed: _handleCompleteSignUp,
               ),
@@ -2481,117 +2463,182 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
   }
 
   Widget _buildSignInForm() {
-    final bool isPro = _selectedRole == 'professional';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (isPro) ...[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            margin: const EdgeInsets.only(bottom: 16),
-            decoration: BoxDecoration(
-              color: CivilConnectColors.carbonBlack,
-              borderRadius: BorderRadius.circular(12),
-            ),
+        CivilConnectTextField(
+          controller: _phoneController,
+          label: 'Mobile number',
+          hintText: '98765 43210',
+          keyboardType: TextInputType.phone,
+          maxLength: 10,
+          textInputAction: TextInputAction.done,
+          customPrefix: Padding(
+            padding: const EdgeInsets.only(left: 14, right: 10),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
-                  Icons.engineering_rounded,
-                  size: 18,
-                  color: CivilConnectColors.signatureYellow,
+                Text(
+                  '+91',
+                  style: CivilConnectTypography.authInput(
+                    weight: FontWeight.w500,
+                  ),
                 ),
                 const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Professional Console Sign In',
-                    style: CivilConnectTypography.supporting(
-                      color: CivilConnectColors.pureWhite,
-                      weight: FontWeight.w700,
-                      size: 12.5,
-                    ),
-                  ),
+                Container(
+                  width: 1,
+                  height: 20,
+                  color: CivilConnectColors.authBorder,
                 ),
               ],
             ),
           ),
-        ],
+        ),
+        const SizedBox(height: 20),
 
-        TextButton(
-          onPressed: () async {
-            final identifierCtrl = TextEditingController(
-              text: _emailController.text.isNotEmpty
-                  ? _emailController.text
-                  : _phoneController.text,
-            );
-            final passCtrl = TextEditingController();
-            final ok = await showDialog<bool>(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                title: const Text('Password Sign In'),
-                content: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: identifierCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Email or 10-digit Mobile Number',
+        CivilConnectPrimaryButton(
+          label: 'Continue with OTP',
+          backgroundColor: CivilConnectColors.signatureYellow,
+          foregroundColor: CivilConnectColors.authPrimaryText,
+          isLoading: _isLoading,
+          onPressed: _handleSendOtp,
+        ),
+        const SizedBox(height: 8),
+
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () async {
+              final identifierCtrl = TextEditingController(
+                text: _emailController.text.isNotEmpty
+                    ? _emailController.text
+                    : _phoneController.text,
+              );
+              final passCtrl = TextEditingController();
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  backgroundColor: CivilConnectColors.authBackground,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(CivilConnectRadius.authDialog),
+                  ),
+                  title: Text(
+                    'Sign in with password',
+                    style: CivilConnectTypography.authSectionHeading(),
+                  ),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CivilConnectTextField(
+                        controller: identifierCtrl,
+                        label: 'Email or mobile',
+                        hintText: 'name@example.com or 9876543210',
+                      ),
+                      const SizedBox(height: 12),
+                      CivilConnectTextField(
+                        controller: passCtrl,
+                        label: 'Password',
+                        hintText: 'Enter your password',
+                        obscureText: true,
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: Text(
+                        'Cancel',
+                        style: CivilConnectTypography.authButton(
+                          color: CivilConnectColors.authSecondaryText,
+                          size: 14,
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: passCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(labelText: 'Password'),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: CivilConnectColors.signatureYellow,
+                        foregroundColor: CivilConnectColors.authPrimaryText,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Sign in'),
                     ),
                   ],
                 ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, false),
-                    child: const Text('Cancel'),
-                  ),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(ctx, true),
-                    child: const Text('Sign in'),
-                  ),
-                ],
+              );
+              if (ok != true || !mounted) return;
+              final id = identifierCtrl.text.trim();
+              final pwd = passCtrl.text;
+              if (id.isEmpty || pwd.isEmpty) return;
+              try {
+                final client = ref.read(supabaseClientProvider);
+                if (id.contains('@')) {
+                  await client.auth.signInWithPassword(email: id, password: pwd);
+                } else {
+                  await client.auth.signInWithPassword(
+                    phone: id.startsWith('+') ? id : '+91$id',
+                    password: pwd,
+                  );
+                }
+                if (mounted) widget.onAuthenticated(_selectedRole, '', id);
+              } catch (_) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      backgroundColor: CivilConnectColors.error,
+                      content: Text('Invalid credentials. Please check and try again.'),
+                    ),
+                  );
+                }
+              }
+            },
+            style: TextButton.styleFrom(
+              foregroundColor: CivilConnectColors.authSecondaryText,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              'Sign in with password',
+              style: CivilConnectTypography.authSupporting(
+                color: CivilConnectColors.authPrimaryText,
+                weight: FontWeight.w500,
+                size: 13,
               ),
-            );
-            if (ok != true || !mounted) return;
-            final id = identifierCtrl.text.trim();
-            final pwd = passCtrl.text;
-            if (id.isEmpty || pwd.isEmpty) return;
-            try {
-              final client = ref.read(supabaseClientProvider);
-              if (id.contains('@')) {
-                await client.auth.signInWithPassword(email: id, password: pwd);
-              } else {
-                await client.auth.signInWithPassword(
-                  phone: id.startsWith('+') ? id : '+91$id',
-                  password: pwd,
-                );
-              }
-              if (mounted) widget.onAuthenticated(_selectedRole, '', id);
-            } catch (_) {
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    backgroundColor: CivilConnectColors.error,
-                    content: Text('Invalid credentials. Please check and try again.'),
-                  ),
-                );
-              }
-            }
-          },
-          child: const Text('Use email or phone password'),
+            ),
+          ),
         ),
+        const SizedBox(height: 18),
+
+        Row(
+          children: [
+            const Expanded(
+              child: Divider(color: CivilConnectColors.authBorder, thickness: 1),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Text(
+                'or',
+                style: CivilConnectTypography.authSupporting(
+                  color: CivilConnectColors.authSecondaryText,
+                  size: 13,
+                ),
+              ),
+            ),
+            const Expanded(
+              child: Divider(color: CivilConnectColors.authBorder, thickness: 1),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+
         CivilConnectGoogleButton(
-          disconnectedLabel: 'Sign in with Google',
-          subtitle: 'Quick access with your Google account',
+          disconnectedLabel: 'Continue with Google',
           isConnected: false,
+          isLoading: _isCheckingEmail,
           onPressed: _handleGoogleAccountSelection,
         ),
         if (_signInNotFoundGoogleData != null) ...[
@@ -2601,78 +2648,51 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: CivilConnectColors.errorSurface,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: CivilConnectColors.error,
-                width: 1.4,
+                color: CivilConnectColors.error.withValues(alpha: 0.45),
+                width: 1,
               ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(
-                      Icons.info_outline_rounded,
-                      color: CivilConnectColors.error,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'No account found',
-                            style: CivilConnectTypography.cardTitle(
-                              color: CivilConnectColors.error,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            'No account is linked with ${_signInNotFoundGoogleData!.email}. Please try to login with OTP or create a new account.',
-                            style: CivilConnectTypography.supporting(
-                              color: CivilConnectColors.carbonBlack,
-                              size: 12.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                Text(
+                  'No account found',
+                  style: CivilConnectTypography.authSectionHeading(
+                    color: CivilConnectColors.error,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'No account is linked with ${_signInNotFoundGoogleData!.email}. Try signing in with OTP or create a new account.',
+                  style: CivilConnectTypography.authSupporting(
+                    color: CivilConnectColors.authPrimaryText,
+                    size: 12.5,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton(
+                      child: CivilConnectSecondaryButton(
+                        label: 'Use OTP',
+                        height: 44,
+                        backgroundColor: CivilConnectColors.authBackground,
+                        foregroundColor: CivilConnectColors.authPrimaryText,
+                        borderColor: CivilConnectColors.authBorder,
                         onPressed: () {
                           setState(() => _signInNotFoundGoogleData = null);
                         },
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: CivilConnectColors.carbonBlack,
-                          side: const BorderSide(
-                            color: CivilConnectColors.carbonBlack,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                        ),
-                        child: Text(
-                          'Login with OTP',
-                          style: CivilConnectTypography.supporting(
-                            color: CivilConnectColors.carbonBlack,
-                            weight: FontWeight.w700,
-                            size: 12.5,
-                          ),
-                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: ElevatedButton(
+                      child: CivilConnectPrimaryButton(
+                        label: 'Create account',
+                        height: 44,
+                        backgroundColor: CivilConnectColors.signatureYellow,
+                        foregroundColor: CivilConnectColors.authPrimaryText,
                         onPressed: () {
                           final g = _signInNotFoundGoogleData!;
                           setState(() {
@@ -2688,22 +2708,6 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                             _signInNotFoundGoogleData = null;
                           });
                         },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: CivilConnectColors.carbonBlack,
-                          foregroundColor: CivilConnectColors.signatureYellow,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                        ),
-                        child: Text(
-                          'Create New Account',
-                          style: CivilConnectTypography.supporting(
-                            color: CivilConnectColors.signatureYellow,
-                            weight: FontWeight.w700,
-                            size: 12.5,
-                          ),
-                        ),
                       ),
                     ),
                   ],
@@ -2712,80 +2716,11 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
             ),
           ),
         ],
-        const SizedBox(height: 22),
-
-        Row(
-          children: [
-            const Expanded(
-              child: Divider(color: CivilConnectColors.borderColor, thickness: 1),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                'OR SIGN IN WITH PHONE',
-                style: CivilConnectTypography.supporting(
-                  color: CivilConnectColors.secondaryText,
-                  weight: FontWeight.w700,
-                  size: 11,
-                ),
-              ),
-            ),
-            const Expanded(
-              child: Divider(color: CivilConnectColors.borderColor, thickness: 1),
-            ),
-          ],
-        ),
-        const SizedBox(height: 22),
-
-        CivilConnectTextField(
-          controller: _phoneController,
-          label: 'Registered Mobile Number',
-          hintText: '98765 43210',
-          keyboardType: TextInputType.phone,
-          maxLength: 10,
-          textInputAction: TextInputAction.done,
-          customPrefix: Padding(
-            padding: const EdgeInsets.only(left: 14, right: 10),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '+91',
-                  style: CivilConnectTypography.body(
-                    color: CivilConnectColors.carbonBlack,
-                    weight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  width: 1,
-                  height: 22,
-                  color: CivilConnectColors.borderColor,
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 24),
-
-        if (isPro)
-          CivilConnectPrimaryButton(
-            label: 'Sign In with OTP',
-            showArrow: true,
-            isLoading: _isLoading,
-            onPressed: _handleSendOtp,
-          )
-        else
-          CivilConnectSecondaryButton(
-            label: 'Sign In with OTP',
-            isLoading: _isLoading,
-            onPressed: _handleSendOtp,
-          ),
 
         const SizedBox(height: 24),
         _buildSwitchModeFooter(
-          prompt: 'New to CivilConnect?',
-          actionLabel: 'Create an account.',
+          prompt: 'Don\'t have an account?',
+          actionLabel: 'Create account',
           onTap: () => setState(() {
             _isSignUp = true;
             _signUpStep = 1;
@@ -2800,50 +2735,31 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Destination phone badge
+        // Masked destination phone summary
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
-            color: CivilConnectColors.warmWhite,
-            borderRadius: BorderRadius.circular(14),
+            color: CivilConnectColors.authNeutralSurface,
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: CivilConnectColors.borderColor,
-              width: 1.2,
+              color: CivilConnectColors.authBorder,
+              width: 1,
             ),
           ),
           child: Row(
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: CivilConnectColors.signatureYellow,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: CivilConnectColors.carbonBlack,
-                    width: 1.2,
-                  ),
-                ),
-                child: const Icon(
-                  Icons.sms_outlined,
-                  size: 18,
-                  color: CivilConnectColors.carbonBlack,
-                ),
-              ),
-              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '6-Digit Code Sent To',
-                      style: CivilConnectTypography.supporting(size: 11.5),
+                      'Verification code sent to',
+                      style: CivilConnectTypography.authSupporting(size: 12),
                     ),
+                    const SizedBox(height: 2),
                     Text(
                       '+91 ${_phoneController.text.trim()}',
-                      style: CivilConnectTypography.cardTitle(
-                        color: CivilConnectColors.carbonBlack,
-                      ),
+                      style: CivilConnectTypography.authSectionHeading(),
                     ),
                   ],
                 ),
@@ -2855,8 +2771,8 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                 },
                 child: Text(
                   'Edit',
-                  style: CivilConnectTypography.button(
-                    color: CivilConnectColors.carbonBlack,
+                  style: CivilConnectTypography.authButton(
+                    color: CivilConnectColors.authPrimaryText,
                     size: 13.5,
                   ),
                 ),
@@ -2867,18 +2783,18 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         const SizedBox(height: 24),
 
         Text(
-          'Enter 6-Digit Verification Code',
-          style: CivilConnectTypography.formLabel(),
+          'Enter 6-digit code',
+          style: CivilConnectTypography.authLabel(),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
 
-        // 6-box visual OTP input synced with native TextField + horizontal shake on error
+        // 6-box visual OTP input synced with native TextField + subtle horizontal shake on error
         AnimatedBuilder(
           animation: _otpShakeController,
           builder: (context, child) {
             final t = _otpShakeController.value;
             final double dx = _otpShakeController.isAnimating
-                ? (1.0 - t) * 10.0 * ((t * 6).floor().isEven ? 1 : -1)
+                ? (1.0 - t) * 8.0 * ((t * 6).floor().isEven ? 1 : -1)
                 : 0.0;
             return Transform.translate(
               offset: Offset(dx, 0),
@@ -2890,7 +2806,6 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
             child: Stack(
               alignment: Alignment.center,
               children: [
-                // Visual 6 boxes
                 ValueListenableBuilder<TextEditingValue>(
                   valueListenable: _otpController,
                   builder: (context, value, _) {
@@ -2913,27 +2828,28 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                                 context,
                                 CivilConnectDurations.inputFocus,
                               ),
-                              height: 58,
+                              height: 54,
                               decoration: BoxDecoration(
                                 color: isFilled
-                                    ? CivilConnectColors.signatureYellow
-                                        .withValues(alpha: 0.25)
-                                    : CivilConnectColors.warmWhite,
+                                    ? CivilConnectColors.authSelectedBackground
+                                    : CivilConnectColors.authBackground,
                                 borderRadius: BorderRadius.circular(
                                   CivilConnectRadius.otpBox,
                                 ),
                                 border: Border.all(
-                                  color: isCurrentBox || isFilled
-                                      ? CivilConnectColors.carbonBlack
-                                      : CivilConnectColors.borderColor,
-                                  width: isCurrentBox ? 2.2 : 1.3,
+                                  color: isCurrentBox
+                                      ? CivilConnectColors.authPrimaryText
+                                      : (isFilled
+                                          ? CivilConnectColors.signatureYellow
+                                          : CivilConnectColors.authBorder),
+                                  width: isCurrentBox ? 1.5 : 1.0,
                                 ),
                               ),
                               alignment: Alignment.center,
                               child: Text(
                                 char,
-                                style: CivilConnectTypography.sectionHeading(
-                                  color: CivilConnectColors.carbonBlack,
+                                style: CivilConnectTypography.authSectionHeading().copyWith(
+                                  fontSize: 18,
                                 ),
                               ),
                             ),
@@ -2948,7 +2864,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
                 Opacity(
                   opacity: 0.0,
                   child: SizedBox(
-                    height: 58,
+                    height: 54,
                     child: TextField(
                       controller: _otpController,
                       focusNode: _otpFocusNode,
@@ -2967,46 +2883,50 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
             ),
           ),
         ),
-        const SizedBox(height: 26),
+        const SizedBox(height: 24),
 
         CivilConnectPrimaryButton(
-          label:
-              _isSignUp ? 'Complete Registration & Continue' : 'Verify & Sign In',
-          showArrow: true,
+          label: 'Verify',
+          backgroundColor: CivilConnectColors.signatureYellow,
+          foregroundColor: CivilConnectColors.authPrimaryText,
           isLoading: _isLoading,
           onPressed: _handleVerifyOtp,
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 16),
 
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            TextButton.icon(
+            TextButton(
               onPressed:
                   (_isLoading || _resendSecondsLeft > 0) ? null : _handleResendOtp,
-              icon: const Icon(Icons.refresh_rounded, size: 17),
-              label: Text(
-                _resendSecondsLeft > 0
-                    ? 'Resend OTP in ${_resendSecondsLeft}s'
-                    : 'Resend OTP',
-              ),
               style: TextButton.styleFrom(
-                foregroundColor: CivilConnectColors.carbonBlack,
-                disabledForegroundColor: CivilConnectColors.secondaryText,
-                textStyle: CivilConnectTypography.button(size: 13.5),
+                foregroundColor: CivilConnectColors.authPrimaryText,
+                disabledForegroundColor: CivilConnectColors.authSecondaryText,
+              ),
+              child: Text(
+                _resendSecondsLeft > 0
+                    ? 'Resend code in ${_resendSecondsLeft}s'
+                    : 'Resend code',
+                style: CivilConnectTypography.authSupporting(
+                  color: _resendSecondsLeft > 0
+                      ? CivilConnectColors.authSecondaryText
+                      : CivilConnectColors.authPrimaryText,
+                  weight: FontWeight.w500,
+                  size: 13,
+                ),
               ),
             ),
-            const Text('•', style: TextStyle(color: CivilConnectColors.borderColor)),
+            const Text('·', style: TextStyle(color: CivilConnectColors.authBorder)),
             TextButton(
               onPressed: () {
                 _resendTimer?.cancel();
                 setState(() => _isOtpSent = false);
               },
               child: Text(
-                'Edit Phone Number',
-                style: CivilConnectTypography.supporting(
-                  color: CivilConnectColors.secondaryText,
-                  weight: FontWeight.w600,
+                'Change number',
+                style: CivilConnectTypography.authSupporting(
+                  color: CivilConnectColors.authSecondaryText,
                   size: 13,
                 ),
               ),
@@ -3024,72 +2944,42 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: CivilConnectColors.errorSurface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: CivilConnectColors.error, width: 1.4),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: CivilConnectColors.error.withValues(alpha: 0.45),
+          width: 1,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(
-                Icons.error_outline_rounded,
-                color: CivilConnectColors.error,
-                size: 20,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Account already exists',
-                      style: CivilConnectTypography.cardTitle(
-                        color: CivilConnectColors.error,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '${existing.email} is already registered as a ${existing.role} account. Please sign in instead or use another Google account.',
-                      style: CivilConnectTypography.supporting(
-                        color: CivilConnectColors.carbonBlack,
-                        size: 12.5,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: () {
-                setState(() {
-                  _isSignUp = false;
-                  _signUpStep = 1;
-                  _signUpDuplicateAccount = null;
-                });
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: CivilConnectColors.carbonBlack,
-                foregroundColor: CivilConnectColors.signatureYellow,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                padding: const EdgeInsets.symmetric(vertical: 10),
-              ),
-              child: Text(
-                'Go to Sign In',
-                style: CivilConnectTypography.supporting(
-                  color: CivilConnectColors.signatureYellow,
-                  weight: FontWeight.w700,
-                  size: 12.5,
-                ),
-              ),
+          Text(
+            'Account already exists',
+            style: CivilConnectTypography.authSectionHeading(
+              color: CivilConnectColors.error,
             ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${existing.email} is already registered as a ${existing.role} account. Sign in instead or choose another Google account.',
+            style: CivilConnectTypography.authSupporting(
+              color: CivilConnectColors.authPrimaryText,
+              size: 12.5,
+            ),
+          ),
+          const SizedBox(height: 12),
+          CivilConnectPrimaryButton(
+            label: 'Go to sign in',
+            height: 44,
+            backgroundColor: CivilConnectColors.signatureYellow,
+            foregroundColor: CivilConnectColors.authPrimaryText,
+            onPressed: () {
+              setState(() {
+                _isSignUp = false;
+                _signUpStep = 1;
+                _signUpDuplicateAccount = null;
+              });
+            },
           ),
         ],
       ),
@@ -3109,10 +2999,7 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
         children: [
           Text(
             prompt,
-            style: CivilConnectTypography.body(
-              color: CivilConnectColors.secondaryText,
-              size: 14,
-            ),
+            style: CivilConnectTypography.authSubtitle(),
           ),
           CivilConnectAnimatedPressable(
             onTap: onTap,
@@ -3120,13 +3007,9 @@ class _PhoneAuthScreenState extends ConsumerState<PhoneAuthScreen>
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
               child: Text(
                 actionLabel,
-                style: CivilConnectTypography.button(
-                  color: CivilConnectColors.carbonBlack,
-                  size: 14.5,
-                ).copyWith(
-                  decoration: TextDecoration.underline,
-                  decorationColor: CivilConnectColors.signatureYellow,
-                  decorationThickness: 2.5,
+                style: CivilConnectTypography.authButton(
+                  color: CivilConnectColors.authPrimaryText,
+                  size: 14,
                 ),
               ),
             ),
@@ -3144,31 +3027,24 @@ class _ProChecklistItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 18,
-            height: 18,
-            margin: const EdgeInsets.only(top: 2),
-            decoration: const BoxDecoration(
-              color: CivilConnectColors.signatureYellow,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
+          const Padding(
+            padding: EdgeInsets.only(top: 2),
+            child: Icon(
               Icons.check_rounded,
-              size: 12,
-              color: CivilConnectColors.carbonBlack,
+              size: 16,
+              color: CivilConnectColors.success,
             ),
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               text,
-              style: CivilConnectTypography.body(
-                color: CivilConnectColors.pureWhite.withValues(alpha: 0.9),
-                size: 13.5,
+              style: CivilConnectTypography.authSubtitle(
+                color: CivilConnectColors.authPrimaryText,
               ),
             ),
           ),
@@ -3205,39 +3081,26 @@ class _AnimatedGenderChip extends StatelessWidget {
         child: AnimatedContainer(
           duration: duration,
           curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(
             color: isSelected
-                ? CivilConnectColors.signatureYellow
-                : CivilConnectColors.pureWhite,
-            borderRadius: BorderRadius.circular(CivilConnectRadius.chip),
+                ? CivilConnectColors.authSelectedBackground
+                : CivilConnectColors.authBackground,
+            borderRadius: BorderRadius.circular(CivilConnectRadius.authChip),
             border: Border.all(
               color: isSelected
-                  ? CivilConnectColors.carbonBlack
-                  : CivilConnectColors.borderColor,
-              width: isSelected ? 1.8 : 1.2,
+                  ? CivilConnectColors.signatureYellow
+                  : CivilConnectColors.authBorder,
+              width: 1.0,
             ),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (isSelected) ...[
-                const Icon(
-                  Icons.check_rounded,
-                  size: 16,
-                  color: CivilConnectColors.carbonBlack,
-                ),
-                const SizedBox(width: 6),
-              ],
-              Text(
-                label,
-                style: CivilConnectTypography.formLabel(
-                  color: CivilConnectColors.carbonBlack,
-                ).copyWith(
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                ),
-              ),
-            ],
+          child: Text(
+            label,
+            style: CivilConnectTypography.authLabel(
+              color: CivilConnectColors.authPrimaryText,
+            ).copyWith(
+              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+            ),
           ),
         ),
       ),

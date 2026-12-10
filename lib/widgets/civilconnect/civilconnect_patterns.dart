@@ -132,13 +132,9 @@ class _CivilConnectSuccessCheckmarkState
                 child: Container(
                   width: widget.size,
                   height: widget.size,
-                  decoration: BoxDecoration(
+                  decoration: const BoxDecoration(
                     color: CivilConnectColors.success,
                     shape: BoxShape.circle,
-                    border: Border.all(
-                      color: CivilConnectColors.carbonBlack,
-                      width: 2.5,
-                    ),
                   ),
                   child: CustomPaint(
                     painter: _CheckStrokePainter(progress: checkProgress),
